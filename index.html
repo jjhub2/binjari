@@ -205,7 +205,7 @@ const esc=v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'
 const $=id=>document.getElementById(id);
 let S={step:'school',sid:null,tab:'find',res:null,mode:'all',mapCat:'pharmacy',op:{type:'필요해요',text:'',zone:'정문 앞',ai:null},mine:[],props:[],consent:{c1:true,c2:true,c3:true,c4:true},email:'',codeSent:false};
 try{const v=JSON.parse(localStorage.getItem('binjari-demo')||'null');if(v&&v.sid)S=Object.assign(S,v,{res:null})}catch(e){}
-const save=()=>{try{localStorage.setItem('binjari-demo',JSON.stringify({step:S.step,sid:S.sid,mine:S.mine,props:S.props,tab:S.tab}))}catch(e){}};
+const save=()=>{try{localStorage.setItem('binjari-demo',JSON.stringify({step:S.step,sid:S.sid,mine:S.mine,props:S.props,tab:S.tab,verified:S.verified,vsid:S.vsid,vmethod:S.vmethod}))}catch(e){}};
 const sc=()=>D.schools.find(x=>x.id===S.sid);
 const jo=(w,a,b)=>{const c=w.charCodeAt(w.length-1)-44032;return w+(c>=0&&c<11172&&c%28?a:b)};
 const walk=km=>Math.round(km*1.3/0.067);
@@ -245,7 +245,7 @@ function render(){
   if(S.step==='school')return schoolScreen(m);
   if(S.step==='verify')return verifyScreen(m);
   const s=sc();
-  const hd=document.createElement('div');hd.className='hd';hd.innerHTML=`<svg width="30" height="33" style="--tower:#fff;--course:#ddd;--sun:#F28AB0;--sea:#BFD9F0"><use href="#mark"/></svg><div><small>${esc(s.city)} · ${S.quick?'시연 바로가기 (인증 생략)':'재학 인증 완료'}</small><b>${esc(s.name)}</b></div><button class="chg" id="chg">학교 변경</button>`;
+  const hd=document.createElement('div');hd.className='hd';hd.innerHTML=`<svg width="30" height="33" style="--tower:#fff;--course:#ddd;--sun:#F28AB0;--sea:#BFD9F0"><use href="#mark"/></svg><div><small>${esc(s.city)} · ${isVer()?'재학 인증 완료':'둘러보는 중 · 의견은 재학 인증 후'}</small><b>${esc(s.name)}</b></div><button class="chg" id="chg">학교 변경</button>`;
   app.insertBefore(hd,m);$('chg').onclick=()=>{S.step='school';S.res=null;save();render()};
   const tb=document.createElement('nav');tb.className='tabs';
   tb.innerHTML=[['find','찾기','i-s'],['map','지도','i-m'],['op','의견','i-t'],['me','내 기록','i-u']].map(t=>`<button data-t="${t[0]}" class="${S.tab===t[0]?'on':''}"><svg><use href="#${t[2]}"/></svg>${t[1]}</button>`).join('');
@@ -259,28 +259,44 @@ function schoolScreen(m){
   <p class="muted" style="margin:4px 0 0">우리 학교 주변에서 필요한 곳을 찾고, 없는 곳은 알려주세요.</p>
   <div class="lbl">경주시</div><div class="list">${grp('경주시')}</div>
   <div class="lbl">포항시</div><div class="list">${grp('포항시')}<button class="li" disabled><span>포항대학교</span><span class="s">데이터 준비 중</span></button></div>
-  <button class="btn city" id="go" ${S.sid?'':'disabled'}>학교 메일로 인증하기</button>
+  <button class="btn city" id="go" ${S.sid?'':'disabled'}>이 학교로 시작하기</button>
+  <p class="s" style="margin:0;text-align:center">찾기·지도는 인증 없이 써요. 의견을 보낼 때만 재학 인증을 한 번 해요.</p>
   <p class="demo">시연용 시제품 · 상가 정보는 ${esc(D.source)} 기준${LIVE?'<br>의견은 익명으로 실시간 집계 · AI: Google Gemini':''}</p>`;
   m.querySelectorAll('.li[data-id]').forEach(b=>b.onclick=()=>{S.sid=b.dataset.id;render()});
-  $('go').onclick=()=>{S.step='verify';S.codeSent=false;render()};
+  $('go').onclick=()=>{S.step='app';S.tab='find';S.res=null;save();render()};
 }
-function verifyScreen(m){
-  const s=sc();const app=$('app');const bar=document.createElement('div');bar.className='bar';bar.innerHTML='<button class="back" id="bk">‹</button><b>재학 인증</b>';app.insertBefore(bar,m);$('bk').onclick=()=>{S.step='school';render()};
-  m.innerHTML=`<div class="chips"><span class="chip" style="background:var(--citys);color:var(--city);border:0;font-weight:700">${esc(s.city)}</span><span class="chip">${esc(s.name)}</span></div>
-  <label class="lbl" for="em">학교 메일</label><input id="em" type="email" placeholder="학번@학교 메일 주소" value="${esc(S.email)}">
-  <div class="row2" style="grid-template-columns:1fr auto"><input id="cd" inputmode="numeric" maxlength="6" placeholder="인증번호 6자리" ${S.codeSent?'':'disabled'}><button class="btn ghost" id="send" style="width:auto;padding:0 14px">${S.codeSent?'다시 받기':'인증번호 받기'}</button></div>
-  ${S.codeSent?'<div class="s">시연에서는 메일이 발송되지 않아요. 아무 숫자 6자리를 넣으면 돼요.</div>':''}
-  <h3 style="margin-top:6px">데이터 이용 동의</h3>
-  <label class="ck"><input type="checkbox" checked disabled><div>학교 주변 지도·추천 이용 <b style="color:var(--ac);font-size:12px">필수</b><small>인증한 학교 생활권만 보여줘요</small></div></label>
-  <label class="ck"><input type="checkbox" checked disabled><div>후기·의견을 수요 분석에 사용 <b style="color:var(--ac);font-size:12px">필수</b><small>학교 단위 익명 집계, 10건 미만은 공개 안 함</small></div></label>
+/* 인증은 꼭 필요한 곳에만: 찾기·지도 = 없음 / 의견·상세 제안서 = 재학 인증 1회 / 인증서 = 실명 + 학교 확인 */
+function isVer(){return !!(S.verified&&S.vsid===S.sid)}
+function needVer(then){if(isVer())return then();verifySheet(then)}
+function verifySheet(then){
+  const s=sc();const sh=document.createElement('div');sh.className='sheet';let method='mail',sent=false;
+  const draw=()=>{sh.innerHTML=`<div class="bar"><button class="back" id="vx">‹</button><b>재학 인증 (한 번만)</b></div><div class="main">
+  <div class="box"><b>${esc(s.name)} 재학생만 의견을 보낼 수 있어요</b><span class="s" style="color:var(--ink)">수요 집계가 근거가 되려면 재학생 의견이어야 해서, 의견과 상세 제안서를 보낼 때 한 번만 확인해요. 찾기·지도는 인증 없이 써요.</span></div>
+  <div class="seg"><button data-v="mail" class="${method==='mail'?'on':''}">학교 메일</button><button data-v="card" class="${method==='card'?'on':''}">학생증 화면</button><button disabled title="대학 협력 이후">통합 로그인</button></div>
+  ${method==='mail'?`<label class="lbl" for="em">학교 메일</label><input id="em" type="email" autocomplete="email" placeholder="학교 메일 주소" value="${esc(S.email||'')}">
+  <div class="row2" style="grid-template-columns:1fr auto"><input id="cd" inputmode="numeric" maxlength="6" placeholder="인증번호 6자리" ${sent?'':'disabled'}><button class="btn ghost" id="send" style="width:auto;padding:0 14px">${sent?'다시 받기':'인증번호 받기'}</button></div>
+  <div class="s">${sent?'시연에서는 메일이 발송되지 않아요. 아무 숫자 6자리를 넣으면 돼요.':'평소 학교 메일을 안 써도 처음 한 번만 받으면 돼요.'}</div>`
+  :`<label class="lbl" for="card">모바일 학생증 또는 재학증명서 화면</label><input id="card" type="file" accept="image/*">
+  <div class="s">학교 메일을 쓰지 않는 학생을 위한 보조 방법이에요. 운영자가 재학 여부만 확인하고 사진은 확인 즉시 삭제해요. 시연에서는 사진이 업로드되지 않아요.</div>`}
+  <div class="lock">학번은 받지 않아요. 인증 정보는 의견과 따로 보관하고, 의견에는 이름·메일이 붙지 않아요.</div>
+  <h3 style="margin-top:4px">데이터 이용 동의</h3>
+  <label class="ck"><input type="checkbox" checked disabled><div>의견을 학교 단위 익명 수요 집계에 사용 <b style="color:var(--ac);font-size:12px">필수</b><small>같은 업종 의견은 한 사람당 1회만 세요</small></div></label>
   <label class="ck"><input type="checkbox" id="c3" checked><div>상세 제안서를 운영 참고 자료로 사용 <span class="s">선택</span><small>판매·외부 공개 없이 최종 제안서 작성에만 참고</small></div></label>
-  <label class="ck"><input type="checkbox" id="c4" checked><div>반영 시 상장·인증서 받기 <span class="s">선택</span><small>본인에게만 실명으로 발급돼요</small></div></label>
-  <button class="btn city" id="ok" disabled>시작하기</button>`;
-  const chk=()=>{$('ok').disabled=!(S.codeSent&&/^\d{6}$/.test($('cd').value))};
-  $('em').oninput=e=>S.email=e.target.value;
-  $('send').onclick=()=>{if(!/\S+@\S+/.test($('em').value)){toast('학교 메일 주소를 입력해 주세요');return}S.email=$('em').value;S.codeSent=true;render();toast('인증번호를 보냈어요 (시연)')};
-  $('cd').oninput=chk;
-  $('ok').onclick=()=>{S.quick=false;S.step='app';S.tab='find';S.res=null;save();render();toast('재학 인증 완료 · '+s.city+' 화면이 열렸어요')};
+  <label class="ck"><input type="checkbox" id="c4" checked><div>반영 시 기여 인증서 받기 <span class="s">선택</span><small>발급할 때 실명과 재학 여부를 학교가 한 번 더 확인해요</small></div></label>
+  <button class="btn city" id="vok" disabled>인증하고 계속하기</button>
+  <p class="demo">시연용 인증이에요. 실제 메일 발송·학교 확인은 서비스 단계에서 연결해요.</p></div>`;
+    $('vx').onclick=()=>sh.remove();
+    sh.querySelectorAll('.seg button[data-v]').forEach(b=>b.onclick=()=>{method=b.dataset.v;draw()});
+    const ok=$('vok');
+    if(method==='mail'){
+      const chk=()=>{ok.disabled=!(sent&&/^\d{6}$/.test($('cd').value))};
+      $('em').oninput=e=>S.email=e.target.value;
+      $('send').onclick=()=>{if(!/\S+@\S+\.\S+/.test($('em').value)){toast('학교 메일 주소를 입력해 주세요');return}S.email=$('em').value;sent=true;draw();toast('인증번호를 보냈어요 (시연)')};
+      $('cd').oninput=chk;
+    }else{$('card').onchange=e=>{ok.disabled=!e.target.files.length}}
+    ok.onclick=()=>{S.verified=true;S.vsid=S.sid;S.vmethod=method;S.consent={c3:$('c3').checked,c4:$('c4').checked};save();sh.remove();render();toast('재학 인증 완료 (시연) · 이제 의견을 보낼 수 있어요');if(then)setTimeout(then,0)};
+  };
+  $('app').appendChild(sh);draw();
 }
 function findScreen(m){
   const s=sc();
@@ -413,7 +429,7 @@ function opScreen(m){
   <div class="chips">${['정문 앞','기숙사 주변','원룸촌','상관없음'].map(z=>`<button class="chip ${o.zone===z?'on':''}" data-z="${z}">${z}</button>`).join('')}</div>
   <button class="btn ghost" id="org">AI로 정리하기</button>
   <div id="aibox">${o.ai?aiCard(o.ai):''}</div>
-  <div class="lock">${LIVE?'누가 썼는지 저장하지 않아요. 문장은 정리를 위해 Google Gemini로 보내지고, 저장되는 건 AI가 정리한 업종·구역·시간대·이유뿐이에요.':'누가 썼는지는 보이지 않아요. 같은 의견이 10건 이상 모여야 지도에 표시돼요.'}</div>
+  <div class="lock">${LIVE?(isVer()?'':'보낼 때 재학 인증을 한 번 해요. ')+'누가 썼는지 저장하지 않아요. 문장은 정리를 위해 Google Gemini로 보내지고, 저장되는 건 AI가 정리한 업종·구역·시간대·이유뿐이에요.':(isVer()?'':'보낼 때 재학 인증을 한 번 해요. ')+'누가 썼는지는 보이지 않아요. 같은 의견이 10건 이상 모여야 지도에 표시돼요.'}</div>
   <button class="btn" id="sendop" ${o.ai&&o.ai.ok!==false?'':'disabled'}>익명으로 보내기</button>
   <div class="box"><b>우리 학교에서 모이는 의견</b><div id="ops" data-n="5" style="display:flex;flex-direction:column;gap:7px">${topOps(5)}</div></div>
   ${LIVE?`<div class="box" id="sumbox"><b>모인 의견 AI 요약</b><span class="s">의견이 10건 이상 모이면 Google Gemini가 모인 의견만 읽고 정리해요. 지금 <span id="sumcnt">${(LS&&LS.total[S.sid])||0}</span>건</span><button class="btn ghost" id="sumbtn">AI로 요약 보기</button></div>`:''}
@@ -431,7 +447,10 @@ function opScreen(m){
     if(!KEYS.includes(v.cat))v.cat=o.pre||null;
     o.ai={cat:v.cat,catLabel:String(v.catLabel||(v.cat?CAT[v.cat]:'기타')),time:String(v.time||'언제든'),reason:String(v.reason||''),zone:o.zone,ok:v.ok!==false,why:String(v.why||''),src:v.src};render()};
   if(o.ai&&$('fix')){$('fix').onchange=e=>{o.ai.cat=e.target.value||null;o.ai.catLabel=e.target.value?CAT[e.target.value]:'기타'}}
-  $('sendop').onclick=async()=>{const b=$('sendop');b.disabled=true;b.innerHTML='<span class="spin"></span>보내는 중';
+  $('sendop').onclick=()=>needVer(sendNow);
+  const sendNow=async()=>{const b=$('sendop');if(!b||!o.ai)return;
+    if(S.mine.some(x=>x.sid===S.sid&&x.cat&&x.cat===o.ai.cat&&x.type===o.type)){toast('같은 업종 의견은 한 사람당 한 번만 세요. 더 할 말은 상세 제안서로 남겨 주세요');return}
+    b.disabled=true;b.innerHTML='<span class="spin"></span>보내는 중';
     if(LIVE){try{const v=await api({action:'submit',school:S.sid,cat:o.ai.cat,kind:o.type,zone:o.zone,time:o.ai.time,reason:o.ai.reason});if(!v||!v.ok)throw 0;LS=v}catch(e){b.disabled=false;b.textContent='익명으로 보내기';toast('보내지 못했어요. 잠시 뒤 다시 눌러 주세요');return}}
     S.mine.push({sid:S.sid,cat:o.ai.cat,type:o.type,zone:o.zone,t:Date.now()});S.op={type:'필요해요',text:'',zone:'정문 앞',ai:null};save();render();toast(LIVE?'익명으로 보냈어요. 모든 사용자 화면의 집계에 바로 더해져요':'익명으로 보냈어요. 같은 의견에 더해졌어요')};
   if($('sumbtn'))$('sumbtn').onclick=async()=>{const b=$('sumbtn');b.disabled=true;b.innerHTML='<span class="spin"></span>AI가 읽는 중';let v=null;try{v=await api({action:'summary',school:S.sid},20000)}catch(e){}
@@ -440,7 +459,7 @@ function opScreen(m){
     if(!v.ok){b.disabled=false;b.textContent='AI로 요약 보기';toast(v.msg||'의견이 더 모여야 해요');return}
     if(!v.top||!v.top.length){b.disabled=false;b.textContent='AI로 요약 보기';toast('요약을 만들지 못했어요. 다시 눌러 주세요');return}
     box.innerHTML=`<b>모인 의견 AI 요약 · ${v.n}건</b>${v.top.map(x=>`<div class="op"><span>${esc(x.cat)}${x.when?' · '+esc(x.when):''}<br><span class="s">${esc(x.why)}</span></span><b>${x.n}건</b></div>`).join('')}<span style="font-size:14px">${esc(v.line)}</span><span class="s">Google Gemini가 모인 의견만 읽고 정리했어요. 수요나 매출을 예측한 값이 아니에요.</span>`};
-  $('prop').onclick=propSheet;
+  $('prop').onclick=()=>needVer(propSheet);
 }
 function aiCard(a){if(a.ok===false)return `<div class="box al"><b>이 의견은 보낼 수 없어요</b><span class="s" style="color:var(--ink)">${esc(a.why||'생활·상권과 관련된 불편을 적어 주세요')}. 욕설, 개인정보, 특정 가게 비방은 모이지 않아요.</span></div>`;return `<div class="box"><b>${a.src==='rule'?'간이 규칙으로 정리했어요 (AI 응답 없음)':'AI가 이렇게 정리했어요'}</b><dl class="kv"><dt>업종</dt><dd>${esc(a.catLabel)}</dd><dt>구역</dt><dd>${esc(a.zone)}</dd><dt>시간대</dt><dd>${esc(a.time)}</dd><dt>이유</dt><dd>${esc(a.reason)}</dd></dl>
 <label class="s" for="fix">다르면 업종을 고쳐 주세요</label><select id="fix"><option value="">기타</option>${KEYS.map(k=>`<option value="${k}" ${a.cat===k?'selected':''}>${esc(CAT[k])}</option>`).join('')}</select></div>`}
@@ -463,15 +482,17 @@ function meScreen(m){
   const done=P.filter(p=>p.stage>=3).length;
   const steps=p=>[['제출',p.date],['운영팀 검토 통과','근거 확인 · 개인정보 포함 여부 검사'],['최종 제안서에 반영됨','플랫폼이 쓰는 최종 제안서에 참고 자료로 쓰였어요'],['실제 개점 시 \'실현\' 표시','창업자가 개점을 알려오면 추가돼요']];
   m.innerHTML=`<div style="display:flex;justify-content:space-between;align-items:baseline"><h2>내 기록</h2><span class="s">본인만 볼 수 있어요</span></div>
+  <div class="box ${isVer()?'ok':''}"><b>${isVer()?'재학 인증 완료 ('+(S.vmethod==='card'?'학생증 화면':'학교 메일')+', 시연)':'아직 재학 인증 전이에요'}</b><span class="s" style="color:var(--ink)">${isVer()?'의견과 상세 제안서를 보낼 수 있어요. 인증서는 발급할 때 실명을 한 번 더 확인해요.':'찾기·지도는 그대로 쓸 수 있어요. 의견을 보낼 때 한 번만 인증해요.'}</span>${isVer()?'':'<button class="btn ghost" id="vnow">지금 인증하기</button>'}</div>
   <div class="grid5" style="grid-template-columns:repeat(3,1fr)"><div class="cnt"><b>${M.length}</b><span>보낸 의견</span></div><div class="cnt"><b>${P.length}</b><span>상세 제안서</span></div><div class="cnt" style="${done?'background:var(--goods);border-color:#B9DCCA':''}"><b style="color:${done?'var(--good)':'inherit'}">${done}</b><span>반영됨</span></div></div>
   ${P.length?P.map((p,i)=>`<h3>${esc(p.title)}</h3><div class="tl">${steps(p).map((st,j)=>`<div class="tli ${p.stage>j?'d':''}"><i></i><div>${j===2&&p.stage>2?'<b>'+st[0]+'</b>':st[0]}<span>${esc(st[1])}</span></div></div>`).join('')}</div>
-  ${p.stage<3?`<button class="btn ghost" data-adv="${S.props.indexOf(p)}">시연: 운영팀 처리 단계 진행</button>`:`<div class="cert"><span style="font-size:12px;color:var(--good);font-weight:700">발급 완료 · ${new Date().toLocaleDateString('ko-KR')}</span><b style="font-size:17px">지역 상권 제안 기여 인증서</b><span style="font-size:13.5px">제출한 제안이 「${esc(s.short)} 생활 ${s.counts.pharmacy===0?'약국':'공간'}」 최종 제안서 작성에 반영되었음을 인증합니다.</span><span class="s">발급: 빈자리 운영단 · 협력 대학 공동 발급 (시연)</span></div>
+  ${p.stage<3?`<button class="btn ghost" data-adv="${S.props.indexOf(p)}">시연: 운영팀 처리 단계 진행</button>`:`<div class="cert"><span style="font-size:12px;color:var(--good);font-weight:700">발급 완료 · ${new Date().toLocaleDateString('ko-KR')}</span><b style="font-size:17px">지역 상권 제안 기여 인증서</b><span style="font-size:13.5px">제출한 제안이 「${esc(s.short)} 생활 ${s.counts.pharmacy===0?'약국':'공간'}」 최종 제안서 작성에 반영되었음을 인증합니다.</span><span class="s">실명·재학 여부를 학교가 확인한 뒤 발급 · 빈자리 운영단 · 협력 대학 공동 발급 (시연)</span></div>
   <button class="btn ghost" data-fp="1">반영된 최종 제안서 보기</button>`}`).join(''):`<div class="box">아직 제출한 상세 제안서가 없어요. 의견 탭에서 상세 제안서를 쓸 수 있어요.</div>`}
   <button class="btn ghost" id="reset" style="margin-top:10px">시연 처음부터 다시 하기</button>
   <p class="demo">시연용 시제품 · 인증서와 처리 단계는 시연을 위한 가상 동작이에요</p>`;
+  if($('vnow'))$('vnow').onclick=()=>needVer(()=>render());
   m.querySelectorAll('[data-adv]').forEach(b=>b.onclick=()=>{const p=S.props[+b.dataset.adv];p.stage++;save();render();toast(p.stage>=3?'최종 제안서에 반영되어 인증서가 발급됐어요':'운영팀 검토를 통과했어요')});
   m.querySelectorAll('[data-fp]').forEach(b=>b.onclick=finalSheet);
-  $('reset').onclick=()=>{S={...S,step:'school',sid:null,tab:'find',res:null,mine:[],props:[],email:'',codeSent:false,op:{type:'필요해요',text:'',zone:'정문 앞',ai:null}};try{localStorage.removeItem('binjari-demo')}catch(e){}render()};
+  $('reset').onclick=()=>{S={...S,step:'school',sid:null,tab:'find',res:null,mine:[],props:[],email:'',codeSent:false,verified:false,vsid:null,vmethod:null,op:{type:'필요해요',text:'',zone:'정문 앞',ai:null}};try{localStorage.removeItem('binjari-demo')}catch(e){}render()};
 }
 function finalSheet(){
   const s=sc(),k=s.counts.pharmacy===0?'pharmacy':KEYS.slice().sort((a,b)=>oc(b)-oc(a))[0];
@@ -486,6 +507,7 @@ function finalSheet(){
   <button class="btn" style="background:var(--ink)" id="x2">창업 상담 연결 (시연)</button></div>`;
   $('app').appendChild(sh);$('x').onclick=()=>sh.remove();$('x2').onclick=()=>toast('시연에서는 상담 신청이 실제로 전송되지 않아요');
 }
+if(S.step==='verify')S.step=S.sid?'app':'school';
 if(S.step!=='app'&&S.step!=='school')S.step='school';
 try{const p=new URLSearchParams(location.search).get('s');if(p&&D.schools.some(x=>x.id===p)){S.sid=p;S.step='app';S.tab='find';S.res=null;S.quick=true;save()}}catch(e){}
 render();
