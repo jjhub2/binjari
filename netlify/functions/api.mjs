@@ -27,30 +27,59 @@ function limited(ip, max = 30) {
 }
 
 // ---------- Gemini ----------
+// 모델 하나 호출
+async function callModel(model, prompt, key, signal) {
+  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-goog-api-key': key },
+    body: JSON.stringify({
+      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      generationConfig: { temperature: 0.2, responseMimeType: 'application/json', maxOutputTokens: 600 }
+    }),
+    signal
+  });
+  if (!r.ok) throw new Error('gemini_' + r.status);
+  const d = await r.json();
+  const text = (d.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('');
+  const m = text.match(/\{[\s\S]*\}/);
+  if (!m) throw new Error('bad_json');
+  return JSON.parse(m[0]);
+}
+
+// Gemini가 가끔 느리게 답해서, 첫 모델이 HEDGE_MS 안에 답하지 않거나 실패하면
+// 다음 모델에도 같이 물어보고 먼저 온 답을 쓴다. 전체 제한 TOTAL_MS.
+const HEDGE_MS = 5000, TOTAL_MS = 20000;
 async function gemini(prompt) {
   const key = env('GEMINI_API_KEY');
   if (!key) throw new Error('no_key');
-  let last;
-  for (const model of MODELS) {
-    try {
-      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-goog-api-key': key },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts: [{ text: prompt }] }],
-          generationConfig: { temperature: 0.2, responseMimeType: 'application/json', maxOutputTokens: 600 }
-        }),
-        signal: AbortSignal.timeout(12000)
-      });
-      if (!r.ok) { last = new Error('gemini_' + r.status); if (r.status === 404 || r.status === 429 || r.status >= 500) continue; throw last; }
-      const d = await r.json();
-      const text = (d.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('');
-      const m = text.match(/\{[\s\S]*\}/);
-      if (!m) throw new Error('bad_json');
-      return JSON.parse(m[0]);
-    } catch (e) { last = e; }
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), TOTAL_MS);
+  const errors = [];
+  try {
+    return await new Promise((resolve, reject) => {
+      let started = 0, finished = 0, done = false, hedge = null;
+      const launch = () => {
+        if (done || started >= MODELS.length) return;
+        const model = MODELS[started++];
+        clearTimeout(hedge);
+        hedge = setTimeout(launch, HEDGE_MS); // 답이 늦으면 다음 모델도 시작
+        callModel(model, prompt, key, ctrl.signal).then(v => {
+          if (done) return; done = true; clearTimeout(hedge); resolve(v);
+        }).catch(e => {
+          errors.push(model + ':' + (e.name === 'AbortError' ? 'timeout' : e.message));
+          finished++;
+          if (done) return;
+          if (started < MODELS.length) launch(); // 실패하면 바로 다음 모델
+          else if (finished >= started) { done = true; clearTimeout(hedge); reject(new Error(errors.join(','))); }
+        });
+      };
+      launch();
+      ctrl.signal.addEventListener('abort', () => { if (!done) { done = true; clearTimeout(hedge); reject(new Error('timeout ' + errors.join(','))); } });
+    });
+  } finally {
+    clearTimeout(timer);
+    ctrl.abort(); // 남은 요청 정리
   }
-  throw last || new Error('gemini_failed');
 }
 
 const clip = (s, n) => String(s ?? '').replace(/[\u0000-\u001f<>]/g, ' ').trim().slice(0, n);
@@ -181,6 +210,7 @@ export default async (req, context) => {
       if (b.action === 'summary') return await doSummary(b);
     } catch (e) {
       // AI가 응답하지 못하면 화면이 간이 규칙으로 처리하도록 알린다
+      console.log('ai_fallback', b.action, String(e.message || e));
       if (['search', 'organize', 'summary'].includes(b.action)) return json({ fallback: true, error: String(e.message || e) }, 200);
       throw e;
     }
