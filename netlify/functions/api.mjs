@@ -92,12 +92,19 @@ async function doSearch(b) {
   const q = clip(b.text, 200);
   if (!q) return json({ error: 'empty' }, 400);
   const v = await gemini(`너는 대학생 생활 앱의 검색 해석기다. 학생의 문장을 읽고 JSON 객체 하나로만 답한다.
-형식: {"cat":"<업종 키>","conds":["짧은 조건"],"walk":true|false}
+형식: {"cat":"<업종 키>","conds":["짧은 조건"],"walk":true|false,"when":{"day":"weekday|sat|sun 또는 null","hour":0~23 숫자 또는 null,"now":true|false} 또는 null}
 업종 키는 다음 중 하나: ${CAT_LIST}.
-conds는 문장 속 조건(시간, 분위기, 가격 등)을 한국어 6자 이내로 최대 3개. walk는 '걸어서','가까운' 같은 말이 있으면 true.
+conds는 문장 속 조건(증상, 분위기, 가격 등)을 한국어 6자 이내로 최대 3개. 시간 표현은 conds에 넣지 말고 when에 넣는다. walk는 '걸어서','가까운' 같은 말이 있으면 true.
+when: '밤 9시'면 hour 21, '저녁'이면 19, '밤'이면 21, '새벽'이면 2, '일요일'이면 day sun, '토요일'이면 sat, 요일 말이 없으면 day weekday, '지금'이면 now true. 시간·요일 말이 전혀 없으면 when은 null.
 학생 문장: """${q}"""`);
   const cat = CATS[v.cat] ? v.cat : null;
-  return json({ cat, conds: (Array.isArray(v.conds) ? v.conds : []).slice(0, 3).map(c => clip(c, 8)), walk: !!v.walk, src: 'ai' });
+  let when = null;
+  if (v.when && typeof v.when === 'object') {
+    const hour = v.when.hour === null || v.when.hour === undefined || v.when.hour === '' ? null : Number(v.when.hour);
+    when = { day: ['weekday', 'sat', 'sun'].includes(v.when.day) ? v.when.day : null, hour: Number.isFinite(hour) ? Math.max(0, Math.min(23.5, hour)) : null, now: !!v.when.now };
+    if (!when.day && when.hour === null && !when.now) when = null;
+  }
+  return json({ cat, conds: (Array.isArray(v.conds) ? v.conds : []).slice(0, 3).map(c => clip(c, 8)), walk: !!v.walk, when, src: 'ai' });
 }
 
 async function doOrganize(b) {
