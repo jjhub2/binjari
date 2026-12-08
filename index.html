@@ -149,6 +149,57 @@ const COL={pharmacy:'#1baf7a',clinic:'#0f8b8d',study:'#2a78d6',conv:'#8E9AA1',da
 /* 학교 기준점(상가정보 분석의 중심점을 OpenStreetMap 위치에 맞춘 값) */
 const LL={dgu:[35.8650,129.1903],uiduk:[36.0128,129.2842],sgj:[35.8314,129.1603],handong:[36.1027,129.3892],postech:[36.0113,129.3208],sunlin:[36.0897,129.3343]};
 let TILES=null,MAP=null,MAPVIEW='real';
+/* 근거데이터 반영 (03_근거데이터)
+   - 거리 m:true = 팀 측정(네이버 지도 직선거리, 2026.12.8, 1-3번 표). 나머지는 상가정보 분석 기준점 거리
+   - h = 운영시간 [시작,마감] (시간, 30분=0.5), false = 휴무, null = 정보 없음. 응급의료포털 진료시간 기준, 12월 확인 (1-4번 표) */
+const HR=(wd,sat,sun,txt,x)=>Object.assign({wd,sat,sun,txt},x||{});
+(()=>{
+  const g=id=>D.schools.find(x=>x.id===id);
+  const setNear=(s,k,name,patch)=>{const r=s.near[k].find(x=>x[0]===name);if(r){Object.assign(r[4]=r[4]||{},patch);if(patch.km!=null)r[3]=patch.km}};
+  const sortNear=(s,k)=>s.near[k].sort((a,b)=>a[3]-b[3]);
+  const dg=g('dgu');
+  const ph={'1번약국':[.478,HR([8.5,18],[8.5,13],false,'평일 ~18:00 · 토 ~13:00 · 일 휴무')],
+    '후문약국':[.527,HR([8.5,18],[8.5,13],false,'평일 ~18:00(금 17:30) · 토 ~13:00 · 일 휴무')],
+    '보은약국':[.531,HR([8.5,18],[8.5,13],false,'평일 ~18:00 · 토 ~13:00 · 일 휴무')],
+    '정문약국':[.683,HR([8.5,17.75],[8.5,12.5],false,'평일 ~17:45(금 17:30) · 토 ~12:30 · 일 휴무')],
+    '창생당약국':[.818,HR([9,17.5],[9,12],false,'평일 ~17:30 · 토 ~12:00 · 일 휴무')],
+    '대학약국':[null,HR([8.5,18],[8.5,13],false,'평일 ~18:00 · 토 ~13:00 · 일 휴무')],
+    '민성약국':[null,HR([9,18.5],[9,13],false,'평일 ~18:30 · 토 ~13:00 · 일 휴무')],
+    '금장온누리약국':[null,HR(null,[9,13],false,'평일 요일마다 다름(월 ~13:00, 금 ~18:30) · 토 ~13:00 · 일 휴무',{wdMax:18.5})]};
+  for(const [n,[km,hr]] of Object.entries(ph))setNear(dg,'pharmacy',n,km!=null?{km,m:true,h:hr}:{h:hr});
+  dg.near.pharmacy.push(['메디팜동국약국','약국','금성로 419',1.4,{m:true,extra:true,h:HR([9,21],[9,21],null,'평일 09:00~21:00 · 토 ~21:00 · 일 정보 없음')}]);
+  sortNear(dg,'pharmacy');
+  // 의원: 상가정보 분류로는 0이지만 인허가 기준 의원 3곳 영업 중 (1-2번). "동국대 주변 의원 0곳"은 쓰지 않는다
+  dg.sunNote='일요일에 여는 약국은 성건동·노서동 쪽(시민약국, 신대원약국, 훈훈한약국, 하나로 열린약국)에 있어요. 분석 기준점에서 약 2.6~3.2km이고 팀이 직접 잰 거리는 아니에요.';
+  dg.counts.clinic=3;dg.cntNote={clinic:'인허가 기준'};
+  dg.near.clinic.unshift(['동국대학교 경주병원','병원','동대로 87',.617,{m:true,h:HR([null,17.5],[null,12.5],false,'외래 평일 ~17:30 · 토 ~12:30 · 일 휴진, 응급실 별도 운영',{er:true})}],
+    ['스마일의원','의원','현곡면 금장',.805,{m:true,h:HR([null,18],[null,13],false,'평일 ~18:00 · 토 ~13:00 · 일 휴진')}]);
+  dg.clinicNote='반경 개수는 인허가 기준(의원 3곳 영업). 목록에는 상가정보에 잡힌 곳과 팀이 측정한 곳만 나와요';
+  const ud=g('uiduk');
+  setNear(ud,'pharmacy','민들레약국',{km:2.7,m:true,h:HR([9,18.33],[9,18.33],false,'평일·토 ~18:20 · 일 휴무')});
+  ud.near.clinic.unshift(['강동의원','의원','강동면 (민들레약국 옆 건물)',2.7,{m:true,approx:true,h:HR([9,18],[9,13],false,'평일 ~18:00 · 토 ~13:00 · 일 휴진')}]);
+  sortNear(ud,'pharmacy');sortNear(ud,'clinic');
+})();
+const DAYN={weekday:'평일',sat:'토요일',sun:'일요일'};
+function openAt(hr,w){ // true / false / null(모름)
+  if(!hr||!w)return null;const d=hr[w.day==='weekday'?'wd':w.day];
+  if(d===false)return false;if(d===null||d===undefined){if(w.day==='weekday'&&hr.wdMax!=null&&w.hour!=null&&w.hour>=hr.wdMax)return false;return null}
+  if(w.hour==null)return true;
+  if(w.hour>=d[1])return false;if(d[0]==null)return null;return w.hour>=d[0];
+}
+function whenTxt(w){return w?(DAYN[w.day]||'')+(w.hour!=null?' '+(w.hour%1?Math.floor(w.hour)+'시 반':w.hour+'시'):''):''}
+function nowWhen(){const d=new Date(),g=d.getDay();return{day:g===0?'sun':g===6?'sat':'weekday',hour:d.getHours()+(d.getMinutes()>=30?.5:0),now:true}}
+function parseWhen(q){
+  if(/지금|당장/.test(q))return nowWhen();
+  let day=/일요일|일욜/.test(q)?'sun':/토요일|토욜/.test(q)?'sat':/주말/.test(q)?'sun':null,hour=null;
+  const m=q.match(/(\d{1,2})\s*시/);if(m){hour=+m[1];if(/(밤|저녁|오후)/.test(q)&&hour<12)hour+=12}
+  else if(/새벽/.test(q))hour=2;else if(/밤|늦게|야간/.test(q))hour=21;else if(/저녁|퇴근|수업 끝/.test(q))hour=19;
+  if(day==null&&hour==null)return null;return{day:day||'weekday',hour};
+}
+function normWhen(v,q){
+  if(v&&typeof v==='object'){if(v.now)return nowWhen();const day=['weekday','sat','sun'].includes(v.day)?v.day:null;const hour=Number.isFinite(+v.hour)&&v.hour!==null&&v.hour!==''?Math.max(0,Math.min(23.5,+v.hour)):null;if(day||hour!=null)return{day:day||'weekday',hour}}
+  return parseWhen(q||'');
+}
 const SEED={dgu:{clinic:38,study:24,daily:17,laundry:9,fun:6},uiduk:{pharmacy:46,clinic:31,laundry:22,daily:18,study:12},sgj:{conv:29,pharmacy:27,daily:19,clinic:14,cafe:9},handong:{daily:33,laundry:24,pharmacy:19,fun:15,study:8},postech:{study:14,laundry:11,fun:9,daily:7,clinic:5},sunlin:{study:16,fun:12,daily:9,clinic:6,laundry:5}};
 const esc=v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const $=id=>document.getElementById(id);
@@ -233,35 +284,56 @@ function verifyScreen(m){
 }
 function findScreen(m){
   const s=sc();
-  const cells=KEYS.map(k=>`<button class="cnt ${s.counts[k]===0?'zero':''}" data-k="${k}"><b>${s.counts[k]}</b><span>${esc(CAT[k])}</span></button>`).join('');
+  const cells=KEYS.map(k=>`<button class="cnt ${s.counts[k]===0?'zero':''}" data-k="${k}"><b>${s.counts[k]}${s.cntNote&&s.cntNote[k]?'*':''}</b><span>${esc(CAT[k])}</span></button>`).join('');
   m.innerHTML=`<label class="lbl" for="q">무엇을 하러 가나요?</label>
-  <textarea id="q" placeholder="예: 감기 기운이 있는데 지금 갈 수 있는 약국 있을까?" style="min-height:76px"></textarea>
+  <textarea id="q" placeholder="예: 수업 끝나고 저녁 8시에 감기약 살 수 있는 약국 있을까?" style="min-height:76px"></textarea>
   <button class="btn" id="ask">AI에게 찾아달라고 하기</button>
   <div style="display:flex;justify-content:space-between;align-items:baseline;margin-top:6px"><h3>우리 학교 반경 1.5km</h3><span class="s">전체 ${s.total15.toLocaleString()}곳</span></div>
   <div class="grid5">${cells}</div>
-  <div class="s">빨간 칸은 반경 1.5km 안에 한 곳도 없는 업종이에요. 누르면 가까운 곳을 바로 찾아요.</div>
+  <div class="s">빨간 칸은 반경 1.5km 안에 한 곳도 없는 업종이에요. 누르면 가까운 곳을 바로 찾아요.${s.cntNote?' * 의원은 인허가 기준 숫자예요.':''}</div>
   <div class="box"><b>최근 모이는 의견</b><div id="ops" data-n="3" style="display:flex;flex-direction:column;gap:7px">${topOps(3)}</div></div>`;
   m.querySelectorAll('.cnt').forEach(b=>b.onclick=()=>{S.res={cat:b.dataset.k,conds:[],q:''};render()});
   $('ask').onclick=async()=>{const q=$('q').value.trim();if(!q){toast('찾고 싶은 것을 한 문장으로 적어 주세요');return}
     $('ask').innerHTML='<span class="spin"></span>AI가 읽는 중';$('ask').disabled=true;
     const v=await aiJson(`너는 대학생 생활 앱의 검색 해석기다. 학생의 문장을 읽고 JSON 객체 하나로만 답한다.
-형식: {"cat":"<업종 키>","conds":["짧은 조건", "..."],"walk":true|false}
+형식: {"cat":"<업종 키>","conds":["짧은 조건", "..."],"walk":true|false,"when":{"day":"weekday|sat|sun 또는 null","hour":0~23 숫자 또는 null,"now":true|false}}
 업종 키는 다음 중 하나: ${catList()}.
 conds는 문장 속 조건(시간, 분위기, 가격 등)을 한국어 6자 이내로 최대 3개. walk는 '걸어서','가까운' 같은 말이 있으면 true.
-학생 문장: """${q}"""`,()=>({cat:guess(q)||'food',conds:[],walk:/걸어|가까/.test(q)}),{action:'search',text:q});
+when은 언제 가려는지: '밤 9시'면 hour 21, '저녁'이면 19, '일요일'이면 day sun, '지금'이면 now true. 시간 말이 없으면 when은 null.
+학생 문장: """${q}"""`,()=>({cat:guess(q)||'food',conds:[],walk:/걸어|가까/.test(q),when:parseWhen(q)}),{action:'search',text:q});
     if(!KEYS.includes(v.cat))v.cat=guess(q)||'food';
-    S.res={cat:v.cat,conds:(Array.isArray(v.conds)?v.conds:[]).slice(0,3).map(String),q,src:v.src};S.mode=v.walk?'walk':'all';render()};
+    S.res={cat:v.cat,conds:(Array.isArray(v.conds)?v.conds:[]).slice(0,3).map(String),q,src:v.src,when:normWhen(v.when,q)};S.mode=v.walk?'walk':'all';render()};
 }
 function topOps(n){const s=sc();if(LIVE&&LS){const tot=LS.total[s.id]||0;const rows=KEYS.map(k=>[k,oc(k)]).filter(x=>x[1]>0).sort((a,b)=>b[1]-a[1]).slice(0,n);const tag=`<span class="s"><i class="live"></i>실시간 집계 · 이 학교 의견 ${tot}건 · 모든 사용자에게 같은 숫자가 보여요</span>`;if(!rows.length)return '<span class="s" style="color:var(--ink)">아직 모인 의견이 없어요. 첫 의견을 남겨 보세요.</span>'+tag;return rows.map(([k,c],i,a)=>`<div class="op"><span>${esc(CAT[k])}</span><b>${c}건</b><span class="t"><i style="width:${c/a[0][1]*100}%"></i></span></div>`).join('')+tag}return KEYS.map(k=>[k,oc(k)]).filter(x=>x[1]>0).sort((a,b)=>b[1]-a[1]).slice(0,n).map(([k,c],i,a)=>`<div class="op"><span>${esc(CAT[k])}</span><b>${c}건</b><span class="t"><i style="width:${c/a[0][1]*100}%"></i></span></div>`).join('')+'<span class="s">시범 운영 전이라 예시 의견에 내가 보낸 의견이 더해져요</span>'}
 function resultScreen(m){
-  const s=sc(),k=S.res.cat;let L=s.near[k].slice();if(S.mode==='walk')L=L.filter(r=>r[3]<=1.5);
+  const s=sc(),k=S.res.cat,w=S.res.when;
+  let L=s.near[k].slice();if(S.mode==='walk')L=L.filter(r=>r[3]<=1.5);
   const n15=s.counts[k];
+  const hasH=s.near[k].some(r=>r[4]&&r[4].h);
+  const st=r=>w&&r[4]&&r[4].h?openAt(r[4].h,w):null;
+  if(w&&hasH)L.sort((a,b)=>((st(b)===true)-(st(a)===true))||a[3]-b[3]);
+  let tb='';
+  if(w){
+    if(!hasH)tb=`<div class="box"><b>${esc(whenTxt(w))} 기준</b><span class="s" style="color:var(--ink)">이 학교 ${esc(CAT[k])} 운영시간 자료는 아직 없어요. 거리 순으로 보여줘요.</span></div>`;
+    else{
+      const all=s.near[k],op=all.filter(r=>st(r)===true),in15=all.filter(r=>r[3]<=1.5&&!(r[4]&&r[4].extra)),op15=in15.filter(r=>st(r)===true);
+      const closed15=in15.filter(r=>st(r)===false).length;
+      if(op15.length)tb=`<div class="box ok"><b>${esc(whenTxt(w))}에 열려 있는 ${esc(CAT[k])}: 반경 1.5km 안 ${op15.length}곳</b><span class="s" style="color:var(--ink)">운영시간 자료가 있는 곳 기준이에요.</span></div>`;
+      else tb=`<div class="box al"><b>${esc(whenTxt(w))}에는 학교 반경 1.5km ${esc(CAT[k])} ${in15.length}곳이 ${closed15===in15.length?'모두 닫혀 있어요':'열려 있지 않아요'}</b><span class="s" style="color:var(--ink)">${closed15<in15.length&&in15.length?`${in15.length}곳 중 ${closed15}곳은 닫힘, 나머지는 운영시간 확인이 필요해요. `:''}${!op.length&&w.day==='sun'&&k==='pharmacy'&&s.sunNote?esc(s.sunNote):op.length?`그 시간에 여는 가장 가까운 곳은 ${esc(op[0][0])} ${kmTxt(op[0][3])}${op[0][4]&&op[0][4].h?' ('+esc(op[0][4].h.txt.split(' · ')[0])+')':''}.`:'목록 안에 그 시간에 여는 곳이 없어요.'}${all.some(r=>r[4]&&r[4].h&&r[4].h.er)?' 응급 상황이면 동국대 경주병원 응급실(별도 운영)을 이용하세요.':''}</span><button class="btn" id="need" style="margin-top:4px">이 시간에 여는 곳이 필요해요 남기기</button></div>`;
+    }
+  }
+  const tags=r=>{const x=r[4]||{};let t=r[3]<=1.5?'<span class="tag g">걸어서 갈 수 있음</span>':'<span class="tag b">버스·차량 필요</span>';
+    if(x.h){const o=st(r);if(w)t+=o===true?`<span class="tag g">${esc(whenTxt(w))} 영업</span>`:o===false?`<span class="tag b">${esc(whenTxt(w))} 닫음</span>`:'<span class="tag">시간 확인 필요</span>'}
+    t+=`<span class="tag">${esc(r[1])}</span>`;if(x.m)t+='<span class="tag">거리 팀 측정</span>';
+    if(x.h)t+=`<br><span class="s">${esc(x.h.txt)}</span>`;return t};
   m.innerHTML=`<div style="display:flex;align-items:center;gap:6px"><button class="back" id="bk">‹</button><h2>${esc(CAT[k])}</h2></div>
-  ${S.res.q?`<div class="box"><b>${S.res.src==='rule'?'간이 규칙으로 읽었어요 (AI 응답 없음)':'AI가 이렇게 이해했어요'}</b><div class="chips"><span class="chip ai">${esc(CAT[k])}</span>${S.res.conds.map(c=>`<span class="chip ai">${esc(c)}</span>`).join('')}</div><span class="s">"${esc(S.res.q)}"</span></div>`:''}
+  ${S.res.q?`<div class="box"><b>${S.res.src==='rule'?'간이 규칙으로 읽었어요 (AI 응답 없음)':'AI가 이렇게 이해했어요'}</b><div class="chips"><span class="chip ai">${esc(CAT[k])}</span>${w?`<span class="chip ai">${esc(whenTxt(w))}${w.now?' (지금)':''}</span>`:''}${S.res.conds.map(c=>`<span class="chip ai">${esc(c)}</span>`).join('')}</div><span class="s">"${esc(S.res.q)}"</span></div>`:''}
   <div class="seg"><button data-m="walk" class="${S.mode==='walk'?'on':''}">걸어서 (1.5km 안)</button><button data-m="all" class="${S.mode==='all'?'on':''}">버스·차량 포함</button></div>
-  ${n15===0?`<div class="box al"><b>학교 반경 1.5km 안에 ${esc(jo(CAT[k],'이','가'))} 없어요</b><span class="s" style="color:var(--ink)">가장 가까운 곳은 ${kmTxt(s.near[k][0]?s.near[k][0][3]:0)} 떨어져 있어요.</span><button class="btn" id="need" style="margin-top:4px">이런 곳이 필요해요 남기기</button></div>`:''}
-  <div style="display:flex;flex-direction:column;gap:8px">${L.length?L.map((r,i)=>`<div class="ri"><span class="no">${i+1}</span><span><span class="nm">${esc(r[0])}</span><br><span class="s">${esc(r[2])}</span><br>${r[3]<=1.5?'<span class="tag g">걸어서 갈 수 있음</span>':'<span class="tag b">버스·차량 필요</span>'}<span class="tag">${esc(r[1])}</span></span><span class="dist">${kmTxt(r[3])}<small>${r[3]<=2?'도보 약 '+walk(r[3])+'분':'직선거리'}</small></span></div>`).join(''):'<div class="box">걸어서 갈 수 있는 곳이 없어요. 버스·차량 포함으로 바꿔 보세요.</div>'}</div>
-  <p class="s">순위 기준: 학교에서의 직선거리(도보 시간은 추정). 영업시간과 학생 평가는 시범 운영에서 함께 반영할 예정이에요. 출처: ${esc(D.source)}</p>`;
+  ${tb}
+  ${n15===0&&!tb?`<div class="box al"><b>학교 반경 1.5km 안에 ${esc(jo(CAT[k],'이','가'))} 없어요</b><span class="s" style="color:var(--ink)">가장 가까운 곳은 ${kmTxt(s.near[k][0]?s.near[k][0][3]:0)}${s.near[k][0]&&s.near[k][0][4]&&s.near[k][0][4].approx?' 정도':''} 떨어져 있어요.</span><button class="btn" id="need" style="margin-top:4px">이런 곳이 필요해요 남기기</button></div>`:''}
+  ${k==='clinic'&&s.clinicNote?`<div class="s">${esc(s.clinicNote)}</div>`:''}
+  <div style="display:flex;flex-direction:column;gap:8px">${L.length?L.map((r,i)=>`<div class="ri"><span class="no">${i+1}</span><span><span class="nm">${esc(r[0])}</span><br><span class="s">${esc(r[2])}</span><br>${tags(r)}</span><span class="dist">${r[4]&&r[4].approx?'약 ':''}${kmTxt(r[3])}<small>${r[3]<=2?'도보 약 '+walk(r[3])+'분':'직선거리'}</small></span></div>`).join(''):'<div class="box">걸어서 갈 수 있는 곳이 없어요. 버스·차량 포함으로 바꿔 보세요.</div>'}</div>
+  <p class="s">순위 기준: 학교에서의 직선거리(도보 시간은 추정). '거리 팀 측정'은 네이버 지도 직선거리(2026.12.8), 그 밖은 상가정보 분석 기준점 거리예요. 운영시간은 응급의료포털 진료시간 기준(12월 확인)이라 실제와 다를 수 있어요. 출처: ${esc(D.source)}</p>`;
   $('bk').onclick=()=>{S.res=null;render()};
   m.querySelectorAll('.seg button').forEach(b=>b.onclick=()=>{S.mode=b.dataset.m;render()});
   if($('need'))$('need').onclick=()=>{S.tab='op';S.op={type:'필요해요',text:S.res.q||'',zone:'정문 앞',ai:null,pre:k};S.res=null;save();render()};
@@ -273,7 +345,7 @@ function mapScreen(m){
   <div class="map" id="mapbox"></div>
   <div class="box" id="mbox"></div>
   <p class="s" id="mnote"></p>`;
-  const box=()=>{const k=S.mapCat;$('mbox').innerHTML=`<div style="display:flex;justify-content:space-between"><b>${esc(CAT[k])}</b><span>반경 1.5km <b style="color:${s.counts[k]?'var(--ink)':'var(--ac)'}">${s.counts[k]}곳</b></span></div>
+  const box=()=>{const k=S.mapCat;$('mbox').innerHTML=`<div style="display:flex;justify-content:space-between"><b>${esc(CAT[k])}</b><span>반경 1.5km <b style="color:${s.counts[k]?'var(--ink)':'var(--ac)'}">${s.counts[k]}곳</b>${s.cntNote&&s.cntNote[k]?' <span class="s">('+esc(s.cntNote[k])+')</span>':''}</span></div>
   <span class="s" style="color:var(--ink)">'필요해요' 의견 ${oc(k)}건 · 가장 가까운 곳 ${s.near[k][0]?kmTxt(s.near[k][0][3]):'-'}</span>
   <button class="btn ghost" id="need2">이 업종이 필요해요</button>`;
   $('need2').onclick=()=>{S.tab='op';S.op={type:'필요해요',text:'',zone:'정문 앞',ai:null,pre:k};render()}};
@@ -302,7 +374,7 @@ function svgMap(s){
   const k=S.mapCat,ki=KEYS.indexOf(k);
   const pts=s.pts.map(p=>`<circle cx="${p[0]}" cy="${-p[1]}" r="${p[2]===ki?46:22}" fill="${p[2]===ki?COL[k]:'#B9C2C8'}" fill-opacity="${p[2]===ki?.95:.5}" ${p[2]===ki?'stroke="#fff" stroke-width="14"':''}/>`);
   const sel=pts.filter((_,i)=>s.pts[i][2]===ki),oth=pts.filter((_,i)=>s.pts[i][2]!==ki);
-  $('mp').innerHTML=[500,1000,1500,2000].map(r=>`<circle r="${r}" fill="none" stroke="${r===1500?'#B3205A':'#C9D1D6'}" stroke-width="${r===1500?14:8}" stroke-dasharray="${r===1500?'':'40 30'}"/><text x="${r*0.71+20}" y="${-r*0.71}" font-size="110" fill="#5F6E77">${r>=1000?r/1000+'km':r+'m'}</text>`).join('')+oth.join('')+sel.join('')+(sel.length?'':`<text y="-1750" text-anchor="middle" font-size="150" font-weight="700" fill="#B3205A">반경 2km 안에 ${esc(jo(CAT[k],'이','가'))} 없어요</text>`)+`<circle r="70" fill="#fff" stroke="#B3205A" stroke-width="28"/><text y="230" text-anchor="middle" font-size="140" font-weight="700" fill="#17232B">${esc(s.short)}</text>`;
+  $('mp').innerHTML=[500,1000,1500,2000].map(r=>`<circle r="${r}" fill="none" stroke="${r===1500?'#B3205A':'#C9D1D6'}" stroke-width="${r===1500?14:8}" stroke-dasharray="${r===1500?'':'40 30'}"/><text x="${r*0.71+20}" y="${-r*0.71}" font-size="110" fill="#5F6E77">${r>=1000?r/1000+'km':r+'m'}</text>`).join('')+oth.join('')+sel.join('')+(sel.length?'':`<text y="-1750" text-anchor="middle" font-size="150" font-weight="700" fill="#B3205A">${s.counts[k]?'이 업종은 지도 좌표 자료가 없어요':'반경 2km 안에 '+esc(jo(CAT[k],'이','가'))+' 없어요'}</text>`)+`<circle r="70" fill="#fff" stroke="#B3205A" stroke-width="28"/><text y="230" text-anchor="middle" font-size="140" font-weight="700" fill="#17232B">${esc(s.short)}</text>`;
 }
 function realMap(s,fail){
   const [la,lo]=LL[s.id];const kx=111320*Math.cos(la*Math.PI/180),ky=110950;
@@ -329,7 +401,7 @@ function realMap(s,fail){
     s.pts.forEach(p=>{const d=Math.hypot(p[0],p[1]);const on=p[2]===ki;
       const c=L.circleMarker(toLL(p[0],p[1]),on?{radius:7,color:'#fff',weight:2,fillColor:COL[k],fillOpacity:1}:{radius:3.5,stroke:false,fillColor:'#6B7880',fillOpacity:.45,interactive:false});
       if(on){n++;c.bindPopup(`<b>${esc(CAT[k])}</b><br>학교에서 직선 ${kmTxt(d/1000)}${d<=1500?' · 걸어서 가능':''}`);sel.addLayer(c)}else oth.addLayer(c)});
-    if(!n)msg=L.marker(toLL(0,1750),{interactive:false,icon:L.divIcon({className:'',html:`<span class="rl" style="color:#B3205A;font-weight:700;font-size:13px;transform:translateX(-50%);display:inline-block">반경 2km 안에 ${esc(jo(CAT[k],'이','가'))} 없어요</span>`,iconSize:null})}).addTo(map);
+    if(!n)msg=L.marker(toLL(0,1750),{interactive:false,icon:L.divIcon({className:'',html:`<span class="rl" style="color:#B3205A;font-weight:700;font-size:13px;transform:translateX(-50%);display:inline-block">${s.counts[k]?'이 업종은 지도 좌표 자료가 없어요':'반경 2km 안에 '+esc(jo(CAT[k],'이','가'))+' 없어요'}</span>`,iconSize:null})}).addTo(map);
   };
 }
 function opScreen(m){
