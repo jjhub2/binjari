@@ -221,12 +221,12 @@ async function pull(){
       if(LIVE!==true){LIVE=true;render();return}
       if(prev!==null&&S.step==='app'&&(LS.total[S.sid]||0)>prev)toast('다른 학생의 의견 '+((LS.total[S.sid]||0)-prev)+'건이 방금 더해졌어요');
       liveHook();return}}catch(e){}
-  if(LIVE===null)LIVE=false;
+  if(LIVE===null){LIVE=false;liveHook()}
 }
 pull();setInterval(()=>{if(LIVE&&!document.hidden)pull()},5000);
 function toast(t){const e=$('toast');e.textContent=t;e.classList.add('show');clearTimeout(toast.h);toast.h=setTimeout(()=>e.classList.remove('show'),2600)}
 function city(){const s=sc();document.documentElement.style.setProperty('--city',s&&s.city==='포항시'?'var(--ph)':'var(--gj)');document.documentElement.style.setProperty('--citys',s&&s.city==='포항시'?'var(--phs)':'var(--gjs)')}
-function oc(k){const s=sc();if(LIVE&&LS)return (LS.counts[s.id]||{})[k]||0;const base=(SEED[s.id]||{})[k]||0;return base+S.mine.filter(m=>m.sid===s.id&&m.cat===k).length}
+function oc(k){const s=sc();if(LIVE&&LS)return (LS.counts[s.id]||{})[k]||0;if(LIVE===null)return 0;const base=(SEED[s.id]||{})[k]||0;return base+S.mine.filter(m=>m.sid===s.id&&m.cat===k).length}
 
 /* ---------- keyword fallback (AI unavailable) ---------- */
 const KW=[['pharmacy',/약국|약|감기|두통|진통|파스/],['clinic',/병원|의원|내과|진료|아파|치과|피부과/],['study',/공부|스터디|독서실|시험|과제/],['laundry',/빨래|세탁|코인/],['daily',/생활용품|다이소|수납|마트|장보|휴지|세제/],['conv',/편의점/],['cafe',/카페|커피/],['fun',/pc|피시|노래방|당구|놀/i],['gym',/헬스|운동|요가|필라테스/],['food',/밥|식당|먹|배고|저녁|점심/]];
@@ -304,7 +304,7 @@ when은 언제 가려는지: '밤 9시'면 hour 21, '저녁'이면 19, '일요�
     if(!KEYS.includes(v.cat))v.cat=guess(q)||'food';
     S.res={cat:v.cat,conds:(Array.isArray(v.conds)?v.conds:[]).slice(0,3).map(String),q,src:v.src,when:normWhen(v.when,q)};S.mode=v.walk?'walk':'all';render()};
 }
-function topOps(n){const s=sc();if(LIVE&&LS){const tot=LS.total[s.id]||0;const rows=KEYS.map(k=>[k,oc(k)]).filter(x=>x[1]>0).sort((a,b)=>b[1]-a[1]).slice(0,n);const tag=`<span class="s"><i class="live"></i>실시간 집계 · 이 학교 의견 ${tot}건 · 모든 사용자에게 같은 숫자가 보여요</span>`;if(!rows.length)return '<span class="s" style="color:var(--ink)">아직 모인 의견이 없어요. 첫 의견을 남겨 보세요.</span>'+tag;return rows.map(([k,c],i,a)=>`<div class="op"><span>${esc(CAT[k])}</span><b>${c}건</b><span class="t"><i style="width:${c/a[0][1]*100}%"></i></span></div>`).join('')+tag}return KEYS.map(k=>[k,oc(k)]).filter(x=>x[1]>0).sort((a,b)=>b[1]-a[1]).slice(0,n).map(([k,c],i,a)=>`<div class="op"><span>${esc(CAT[k])}</span><b>${c}건</b><span class="t"><i style="width:${c/a[0][1]*100}%"></i></span></div>`).join('')+'<span class="s">시범 운영 전이라 예시 의견에 내가 보낸 의견이 더해져요</span>'}
+function topOps(n){const s=sc();if(LIVE===null)return '<span class="s"><span class="spin"></span>의견 집계를 불러오는 중</span>';if(LIVE&&LS){const tot=LS.total[s.id]||0;const rows=KEYS.map(k=>[k,oc(k)]).filter(x=>x[1]>0).sort((a,b)=>b[1]-a[1]).slice(0,n);const tag=`<span class="s"><i class="live"></i>실시간 집계 · 이 학교 의견 ${tot}건 · 모든 사용자에게 같은 숫자가 보여요</span>`;if(!rows.length)return '<span class="s" style="color:var(--ink)">아직 모인 의견이 없어요. 첫 의견을 남겨 보세요.</span>'+tag;return rows.map(([k,c],i,a)=>`<div class="op"><span>${esc(CAT[k])}</span><b>${c}건</b><span class="t"><i style="width:${c/a[0][1]*100}%"></i></span></div>`).join('')+tag}return KEYS.map(k=>[k,oc(k)]).filter(x=>x[1]>0).sort((a,b)=>b[1]-a[1]).slice(0,n).map(([k,c],i,a)=>`<div class="op"><span>${esc(CAT[k])}</span><b>${c}건</b><span class="t"><i style="width:${c/a[0][1]*100}%"></i></span></div>`).join('')+'<span class="s">시범 운영 전이라 예시 의견에 내가 보낸 의견이 더해져요</span>'}
 function resultScreen(m){
   const s=sc(),k=S.res.cat,w=S.res.when;
   let L=s.near[k].slice();if(S.mode==='walk')L=L.filter(r=>r[3]<=1.5);
