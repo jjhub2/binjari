@@ -354,7 +354,7 @@ function mapScreen(m){
   const use=view=>{
     if(MAP){try{MAP.remove()}catch(e){}MAP=null}
     const mb=$('mapbox');
-    const canReal=window.L&&TILES!==false;
+    const canReal=window.L&&TILES!==false&&LIVE===true; // 실제 지도는 서버가 있는 사이트(Netlify)에서만
     if(view==='real'&&canReal){
       mb.innerHTML='<div class="lf" id="lf"></div><button class="mapsw" id="sw">단순 보기</button>';
       draw=realMap(s,()=>{TILES=false;MAPVIEW='simple';use('simple');toast('배경 지도를 불러오지 못해 단순 보기로 바꿨어요')});
@@ -362,7 +362,7 @@ function mapScreen(m){
     }else{
       mb.innerHTML='<svg id="mp" viewBox="-2100 -2100 4200 4200"></svg>'+(canReal?'<button class="mapsw" id="sw">실제 지도</button>':'');
       draw=()=>svgMap(s);
-      $('mnote').textContent='점은 실제 점포 위치(상가정보), 원은 학교에서 500m·1km·1.5km·2km. 흐린 점은 다른 업종.'+(window.L?'':' 인터넷 연결이 없거나 지도를 불러올 수 없는 환경이라 단순 보기로 보여요.');
+      $('mnote').textContent='점은 실제 점포 위치(상가정보), 원은 학교에서 500m·1km·1.5km·2km. 흐린 점은 다른 업종.'+(canReal?'':' 실제 배경 지도는 시연 사이트(Netlify)에서 보여요. 여기서는 단순 보기로 보여요.');
     }
     if($('sw'))$('sw').onclick=()=>{MAPVIEW=MAPVIEW==='real'?'simple':'real';use(MAPVIEW)};
     draw();
@@ -381,7 +381,7 @@ function realMap(s,fail){
   const toLL=(x,y)=>[la+y/ky,lo+x/kx];
   const map=L.map('lf',{zoomControl:true,attributionControl:true,scrollWheelZoom:false,zoomSnap:.25});MAP=map;
   map.attributionControl.setPrefix(false);
-  const tl=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}).addTo(map);
+  const tl=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,referrerPolicy:'strict-origin-when-cross-origin',attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}).addTo(map);
   let ok=TILES===true,err=0,dead=false;
   const die=()=>{if(dead||ok)return;dead=true;fail()};
   tl.on('tileload',()=>{ok=true;TILES=true});
