@@ -213,7 +213,7 @@ const kmTxt=km=>km<1?Math.round(km*1000)+'m':km.toFixed(1)+'km';
 let AI=null;(async()=>{try{if(window.claude&&claude.use)AI=await claude.use('sample')}catch(e){AI=null}})();
 /* ---------- 실시간 서버 (Netlify에 올렸을 때만 동작, 없으면 기존 시연 방식) ---------- */
 let LIVE=null,LS=null;
-const api=async(body,ms=15000)=>{const r=await fetch('/api',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(ms)});return r.json()};
+const api=async(body,ms=25000)=>{const r=await fetch('/api',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(ms)});return r.json()};
 function liveHook(){const e=$('ops');if(e)e.innerHTML=topOps(+e.dataset.n);if($('mbox')&&window.__mbox)window.__mbox();const sb=$('sumcnt');if(sb&&LS&&S.sid)sb.textContent=LS.total[S.sid]||0}
 async function pull(){
   try{const r=await fetch('/api?action=stats',{signal:AbortSignal.timeout(6000),cache:'no-store'});const v=await r.json();
