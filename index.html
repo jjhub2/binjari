@@ -86,6 +86,7 @@ input:focus,textarea:focus,select:focus,button:focus-visible{outline:2px solid v
 .spin{display:inline-block;width:14px;height:14px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:r .8s linear infinite;vertical-align:-2px;margin-right:6px}
 @keyframes r{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){.spin{animation:none}.toast{transition:none}}
+.bus{display:grid;grid-template-columns:auto 1fr auto;gap:2px 8px;align-items:baseline;font-size:14px}.bus .rn{font-weight:700;background:var(--soft);border:1px solid var(--line);border-radius:6px;padding:0 6px;font-size:13px}.bus .mn{font-weight:700;white-space:nowrap;text-align:right}
 .live{display:inline-block;width:7px;height:7px;border-radius:50%;background:#2D7A58;margin-right:5px;vertical-align:1px}
 .demo{font-size:11.5px;color:var(--muted);text-align:center}
 .sheet{position:absolute;inset:0;background:#fff;z-index:8;display:flex;flex-direction:column}
@@ -321,6 +322,27 @@ when은 언제 가려는지: '밤 9시'면 hour 21, '저녁'이면 19, '일요�
     S.res={cat:v.cat,conds:(Array.isArray(v.conds)?v.conds:[]).slice(0,3).map(String),q,src:v.src,when:normWhen(v.when,q)};S.mode=v.walk?'walk':'all';render()};
 }
 function topOps(n){const s=sc();if(LIVE===null)return '<span class="s"><span class="spin"></span>의견 집계를 불러오는 중</span>';if(LIVE&&LS){const tot=LS.total[s.id]||0;const rows=KEYS.map(k=>[k,oc(k)]).filter(x=>x[1]>0).sort((a,b)=>b[1]-a[1]).slice(0,n);const tag=`<span class="s"><i class="live"></i>실시간 집계 · 이 학교 의견 ${tot}건 · 모든 사용자에게 같은 숫자가 보여요</span>`;if(!rows.length)return '<span class="s" style="color:var(--ink)">아직 모인 의견이 없어요. 첫 의견을 남겨 보세요.</span>'+tag;return rows.map(([k,c],i,a)=>`<div class="op"><span>${esc(CAT[k])}</span><b>${c}건</b><span class="t"><i style="width:${c/a[0][1]*100}%"></i></span></div>`).join('')+tag}return KEYS.map(k=>[k,oc(k)]).filter(x=>x[1]>0).sort((a,b)=>b[1]-a[1]).slice(0,n).map(([k,c],i,a)=>`<div class="op"><span>${esc(CAT[k])}</span><b>${c}건</b><span class="t"><i style="width:${c/a[0][1]*100}%"></i></span></div>`).join('')+'<span class="s">시범 운영 전이라 예시 의견에 내가 보낸 의견이 더해져요</span>'}
+/* 버스 도착정보 (국토교통부 TAGO, 서버 함수가 대신 불러옴). 결과 화면이 열려 있는 동안 60초마다 갱신 */
+/* 노선정보: 기점→종점, 오늘 요일의 배차간격, 첫차·막차 (기점 출발 기준) */
+function routeLine(i,noLast){if(!i)return'';const d=new Date().getDay(),g=d===0?i.gap.sun:d===6?i.gap.sat:i.gap.wd;const p=[];
+  if(i.from&&i.to)p.push(esc(i.from)+' → '+esc(i.to));if(g)p.push((d===0?'일요일':d===6?'토요일':'평일')+' 배차 약 '+esc(g)+'분');
+  if(i.first&&i.last&&!noLast)p.push('첫차 '+esc(i.first)+' · 막차 '+esc(i.last));
+  return p.length?`<span class="s" style="grid-column:1/-1;margin:-2px 0 4px">${p.join(' · ')}</span>`:''}
+let BUS_T=null;
+async function loadBus(sid){
+  clearTimeout(BUS_T);const box=$('busbox');if(!box)return;
+  let v=null;try{const r=await fetch('/api?action=bus&school='+encodeURIComponent(sid),{signal:AbortSignal.timeout(20000),cache:'no-store'});v=await r.json()}catch(e){}
+  const b=$('busbox');if(!b||S.sid!==sid)return;
+  const head='<b>학교 근처 정류장 · 곧 오는 버스</b>';
+  if(!v||!v.ok){b.innerHTML=head+'<span class="s" style="color:var(--ink)">지금은 버스 도착 정보를 불러올 수 없어요.</span>';return}
+  if(!v.stops.length){b.innerHTML=head+'<span class="s" style="color:var(--ink)">학교 주변에서 정류장을 찾지 못했어요.</span>';return}
+  const t=new Date(v.at);
+  b.innerHTML=head+v.stops.map(st=>`<div style="display:flex;justify-content:space-between;gap:8px;margin-top:4px"><span style="font-weight:700">${esc(st.name)}</span><span class="s">기준점에서 ${kmTxt(st.dist/1000)}</span></div>`+
+    (st.error?'<span class="s">이 정류장 정보를 불러오지 못했어요.</span>':st.arrivals.length?`<div class="bus">${st.arrivals.map(a=>`<span class="rn">${esc(a.route)}</span><span class="s">${a.left!=null?esc(a.left)+'정류장 전':''}</span><span class="mn">${a.min<=1?'곧 도착':esc(a.min)+'분 후'}</span>${routeLine(a.info)}`).join('')}</div>`
+      :`<span class="s">지금 도착 예정인 버스가 없어요.</span>${(st.routes||[]).length?`<div class="bus">${st.routes.map(r=>`<span class="rn">${esc(r.route)}</span><span class="s">${r.info&&r.info.to?esc(r.info.to)+' 방면':''}</span><span class="mn">${r.info&&r.info.last?'막차 '+esc(r.info.last):''}</span>${routeLine(r.info,true)}`).join('')}</div><span class="s">이 정류장을 지나는 노선이에요. 막차 시각은 기점 출발 기준이에요.</span>`:''}`)).join('')+
+    `<span class="s">국토교통부 TAGO 실시간 도착 예정 정보 · ${t.getHours()}:${String(t.getMinutes()).padStart(2,'0')} 기준. 정류장에 오는 시각이고, 목적지까지 걸리는 시간은 아니에요. 첫차·막차·배차는 노선정보 기준이라 정류장 통과 시각과 다를 수 있어요.</span>`;
+  BUS_T=setTimeout(()=>{if($('busbox'))loadBus(sid)},60000);
+}
 function resultScreen(m){
   const s=sc(),k=S.res.cat,w=S.res.when;
   let L=s.near[k].slice();if(S.mode==='walk')L=L.filter(r=>r[3]<=1.5);
@@ -347,11 +369,13 @@ function resultScreen(m){
   <div class="seg"><button data-m="walk" class="${S.mode==='walk'?'on':''}">걸어서 (1.5km 안)</button><button data-m="all" class="${S.mode==='all'?'on':''}">버스·차량 포함</button></div>
   ${tb}
   ${n15===0&&!tb?`<div class="box al"><b>학교 반경 1.5km 안에 ${esc(jo(CAT[k],'이','가'))} 없어요</b><span class="s" style="color:var(--ink)">가장 가까운 곳은 ${kmTxt(s.near[k][0]?s.near[k][0][3]:0)}${s.near[k][0]&&s.near[k][0][4]&&s.near[k][0][4].approx?' 정도':''} 떨어져 있어요.</span><button class="btn" id="need" style="margin-top:4px">이런 곳이 필요해요 남기기</button></div>`:''}
+  ${LIVE?`<div class="box" id="busbox"><b>학교 근처 정류장 · 곧 오는 버스</b><span class="s"><span class="spin"></span>도착 정보를 불러오는 중</span></div>`:''}
   ${k==='clinic'&&s.clinicNote?`<div class="s">${esc(s.clinicNote)}</div>`:''}
   <div style="display:flex;flex-direction:column;gap:8px">${L.length?L.map((r,i)=>`<div class="ri"><span class="no">${i+1}</span><span><span class="nm">${esc(r[0])}</span><br><span class="s">${esc(r[2])}</span><br>${tags(r)}</span><span class="dist">${r[4]&&r[4].approx?'약 ':''}${kmTxt(r[3])}<small>${r[3]<=2?'도보 약 '+walk(r[3])+'분':'직선거리'}</small></span></div>`).join(''):'<div class="box">걸어서 갈 수 있는 곳이 없어요. 버스·차량 포함으로 바꿔 보세요.</div>'}</div>
   <p class="s">순위 기준: 학교에서의 직선거리(도보 시간은 추정). '거리 팀 측정'은 네이버 지도 직선거리(2026.12.8), 그 밖은 상가정보 분석 기준점 거리예요. 운영시간은 응급의료포털 진료시간 기준(12월 확인)이라 실제와 다를 수 있어요. 출처: ${esc(D.source)}</p>`;
   $('bk').onclick=()=>{S.res=null;render()};
   m.querySelectorAll('.seg button').forEach(b=>b.onclick=()=>{S.mode=b.dataset.m;render()});
+  if($('busbox'))loadBus(s.id);
   if($('need'))$('need').onclick=()=>{S.tab='op';S.op={type:'필요해요',text:S.res.q||'',zone:'정문 앞',ai:null,pre:k};S.res=null;save();render()};
 }
 function mapScreen(m){
