@@ -119,6 +119,7 @@ const publicStats = s => ({ ok: true, counts: s.counts, total: s.total, recent: 
 const SCHOOL_LL = { dgu: [35.8650, 129.1903], uiduk: [36.0128, 129.2842], sgj: [35.8314, 129.1603], handong: [36.1027, 129.3892], postech: [36.0113, 129.3208], sunlin: [36.0897, 129.3343] };
 const CITY = { dgu: '37020', uiduk: '37020', sgj: '37020', handong: '37010', postech: '37010', sunlin: '37010' }; // 경주 37020, 포항 37010
 const TAGO = 'https://apis.data.go.kr/1613000';
+const TAGO_MS = 8500; // Netlify 무료 함수는 한 번에 약 10초까지만 돈다
 const stopCache = new Map(), arrCache = new Map();
 
 function tagoKey() {
@@ -128,7 +129,7 @@ function tagoKey() {
 }
 async function tago(path, params) {
   const qs = new URLSearchParams({ serviceKey: tagoKey(), _type: 'json', pageNo: '1', ...params });
-  const r = await fetch(`${TAGO}/${path}?${qs}`, { signal: AbortSignal.timeout(8000) });
+  const r = await fetch(`${TAGO}/${path}?${qs}`, { signal: AbortSignal.timeout(TAGO_MS) });
   const t = await r.text();
   let d; try { d = JSON.parse(t); } catch {
     const m = t.match(/<returnAuthMsg>([^<]+)|<errMsg>([^<]+)|<resultMsg>([^<]+)/);
@@ -152,13 +153,16 @@ async function nearStops(school) {
   const [la, lo] = SCHOOL_LL[school], dLa = 450 / 110950, dLo = 450 / (111320 * Math.cos(la * Math.PI / 180));
   const pts = [[la, lo], [la + dLa, lo], [la - dLa, lo], [la, lo + dLo], [la, lo - dLo]];
   const seen = new Map();
-  for (const [a, b] of pts) {
-    const items = await tago('BusSttnInfoInqireService/getCrdntPrxmtSttnList', { gpsLati: a.toFixed(6), gpsLong: b.toFixed(6), numOfRows: '50' });
-    for (const s of items) {
+  const res = await Promise.allSettled(pts.map(([a, b]) => tago('BusSttnInfoInqireService/getCrdntPrxmtSttnList', { gpsLati: a.toFixed(6), gpsLong: b.toFixed(6), numOfRows: '50' })));
+  if (res.every(r => r.status === 'rejected')) throw res[0].reason;
+  for (const r of res) {
+    if (r.status !== 'fulfilled') continue;
+    for (const s of r.value) {
       if (!s.nodeid || String(s.citycode || CITY[school]) !== CITY[school]) continue;
       if (!seen.has(s.nodeid)) seen.set(s.nodeid, { id: String(s.nodeid), name: clip(s.nodenm, 30), no: clip(s.nodeno, 12), dist: meters([la, lo], [+s.gpslati, +s.gpslong]) });
     }
   }
+  if (!seen.size && res.some(r => r.status === 'rejected')) throw res.find(r => r.status === 'rejected').reason; // 실패를 '정류장 없음'으로 저장하지 않음
   const v = [...seen.values()].filter(s => Number.isFinite(s.dist)).sort((x, y) => x.dist - y.dist);
   stopCache.set(school, { t: Date.now(), v });
   return v;
@@ -216,9 +220,9 @@ const publicRoute = (x, info) => ({ route: x.route, min: x.min, left: x.left, ty
 
 async function doBus(school) {
   if (!SCHOOL_LL[school]) return json({ error: 'invalid' }, 400);
+  const t0 = Date.now();
   const stops = (await nearStops(school)).slice(0, 2);
-  const out = [];
-  for (const s of stops) {
+  const out = await Promise.all(stops.map(async s => {
     let arr = [], err = null, routes = [];
     try { arr = await arrivals(school, s); } catch (e) { err = String(e.message || e); }
     arr = await Promise.all(arr.map(async a => publicRoute(a, await routeInfo(school, a.rid))));
@@ -226,10 +230,10 @@ async function doBus(school) {
       try { routes = await Promise.all((await passingRoutes(school, s)).map(async r => publicRoute(r, await routeInfo(school, r.rid)))); }
       catch (e) { console.log('pass_fail', String(e.message || e)); }
     }
-    out.push({ name: s.name, no: s.no, dist: s.dist, arrivals: arr, routes, error: err });
-  }
+    return { name: s.name, no: s.no, dist: s.dist, arrivals: arr, routes, error: err };
+  }));
   if (!stops.length) console.log('bus_no_stops', school);
-  return json({ ok: true, stops: out, at: new Date().toISOString(), source: '국토교통부 TAGO' });
+  return json({ ok: true, stops: out, at: new Date().toISOString(), source: '국토교통부 TAGO', ms: Date.now() - t0 });
 }
 
 const summaryCache = new Map(); // school -> {n, data}
@@ -320,6 +324,12 @@ export default async (req, context) => {
         if (limited(ip, 60)) return json({ error: 'too_many' }, 429);
         try { return await doBus(new URL(req.url).searchParams.get('school')); }
         catch (e) { console.log('bus_fail', String(e.message || e)); return json({ ok: false, error: String(e.message || e) }, 200); }
+      }
+      if (action === 'tagotest') { // TAGO까지 걸리는 시간 재기 (도시코드 목록 1회 호출, 키는 보여주지 않음)
+        if (limited(ip, 10)) return json({ error: 'too_many' }, 429);
+        const t0 = Date.now();
+        try { const items = await tago('ArvlInfoInqireService/getCtyCodeList', {}); return json({ ok: true, ms: Date.now() - t0, cities: items.length }); }
+        catch (e) { return json({ ok: false, ms: Date.now() - t0, error: String(e.message || e) }); }
       }
       if (action === 'stats') return json(publicStats(await stats()));
       return json({ error: 'unknown' }, 404);
