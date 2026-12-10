@@ -114,6 +114,124 @@ async function stats() {
 }
 const publicStats = s => ({ ok: true, counts: s.counts, total: s.total, recent: s.recent, at: s.at });
 
+// ---------- 버스 도착정보 (국토교통부 TAGO) ----------
+// 정류장 위치는 하루, 도착 정보는 45초 동안 저장해 두고 다시 쓴다 (개발계정 하루 10,000회 제한)
+const SCHOOL_LL = { dgu: [35.8650, 129.1903], uiduk: [36.0128, 129.2842], sgj: [35.8314, 129.1603], handong: [36.1027, 129.3892], postech: [36.0113, 129.3208], sunlin: [36.0897, 129.3343] };
+const CITY = { dgu: '37020', uiduk: '37020', sgj: '37020', handong: '37010', postech: '37010', sunlin: '37010' }; // 경주 37020, 포항 37010
+const TAGO = 'https://apis.data.go.kr/1613000';
+const stopCache = new Map(), arrCache = new Map();
+
+function tagoKey() {
+  const k = env('TAGO_API_KEY');
+  if (!k) throw new Error('no_tago_key');
+  try { return k.includes('%') ? decodeURIComponent(k) : k; } catch { return k; } // Encoding 키를 넣었어도 동작하게
+}
+async function tago(path, params) {
+  const qs = new URLSearchParams({ serviceKey: tagoKey(), _type: 'json', pageNo: '1', ...params });
+  const r = await fetch(`${TAGO}/${path}?${qs}`, { signal: AbortSignal.timeout(8000) });
+  const t = await r.text();
+  let d; try { d = JSON.parse(t); } catch {
+    const m = t.match(/<returnAuthMsg>([^<]+)|<errMsg>([^<]+)|<resultMsg>([^<]+)/);
+    throw new Error('tago_' + r.status + (m ? '_' + (m[1] || m[2] || m[3]) : ''));
+  }
+  const head = d?.response?.header;
+  if (head && head.resultCode && head.resultCode !== '00') throw new Error('tago_' + head.resultCode + '_' + (head.resultMsg || ''));
+  const it = d?.response?.body?.items?.item;
+  return !it ? [] : Array.isArray(it) ? it : [it];
+}
+function meters(a, b) {
+  const R = 6371000, toR = x => x * Math.PI / 180;
+  const dLa = toR(b[0] - a[0]), dLo = toR(b[1] - a[1]);
+  const s = Math.sin(dLa / 2) ** 2 + Math.cos(toR(a[0])) * Math.cos(toR(b[0])) * Math.sin(dLo / 2) ** 2;
+  return Math.round(2 * R * Math.asin(Math.sqrt(s)));
+}
+// 근처 정류장 검색은 반경 500m라서, 기준점과 주변 4곳(약 450m 떨어진 지점)을 같이 검색해 합친다
+async function nearStops(school) {
+  const c = stopCache.get(school);
+  if (c && Date.now() - c.t < 86400000) return c.v;
+  const [la, lo] = SCHOOL_LL[school], dLa = 450 / 110950, dLo = 450 / (111320 * Math.cos(la * Math.PI / 180));
+  const pts = [[la, lo], [la + dLa, lo], [la - dLa, lo], [la, lo + dLo], [la, lo - dLo]];
+  const seen = new Map();
+  for (const [a, b] of pts) {
+    const items = await tago('BusSttnInfoInqireService/getCrdntPrxmtSttnList', { gpsLati: a.toFixed(6), gpsLong: b.toFixed(6), numOfRows: '50' });
+    for (const s of items) {
+      if (!s.nodeid || String(s.citycode || CITY[school]) !== CITY[school]) continue;
+      if (!seen.has(s.nodeid)) seen.set(s.nodeid, { id: String(s.nodeid), name: clip(s.nodenm, 30), no: clip(s.nodeno, 12), dist: meters([la, lo], [+s.gpslati, +s.gpslong]) });
+    }
+  }
+  const v = [...seen.values()].filter(s => Number.isFinite(s.dist)).sort((x, y) => x.dist - y.dist);
+  stopCache.set(school, { t: Date.now(), v });
+  return v;
+}
+async function arrivals(school, stop) {
+  const key = school + ':' + stop.id, c = arrCache.get(key);
+  if (c && Date.now() - c.t < 45000) return c.v;
+  const items = await tago('ArvlInfoInqireService/getSttnAcctoArvlPrearngeInfoList', { cityCode: CITY[school], nodeId: stop.id, numOfRows: '60' });
+  const best = new Map(); // 노선마다 가장 빨리 오는 버스 하나
+  for (const a of items) {
+    const sec = Number(a.arrtime), route = clip(a.routeno, 12);
+    if (!route || !Number.isFinite(sec)) continue;
+    const prev = best.get(route);
+    if (!prev || sec < prev.sec) best.set(route, { route, sec, left: Number(a.arrprevstationcnt) || null, type: clip(a.routetp, 10), rid: clip(a.routeid, 30) });
+  }
+  const v = [...best.values()].sort((x, y) => x.sec - y.sec).slice(0, 5).map(x => ({ route: x.route, min: Math.max(0, Math.ceil(x.sec / 60)), left: x.left, type: x.type, rid: x.rid }));
+  arrCache.set(key, { t: Date.now(), v });
+  return v;
+}
+
+// ---------- 버스노선정보: 기점·종점, 첫차·막차, 배차간격 (하루 동안 저장) ----------
+// 노선정보 API를 활용신청하지 않았거나 오류가 나면 이 부분만 빠지고 나머지는 그대로 보인다
+const routeCache = new Map(), passCache = new Map();
+let routeOffUntil = 0;
+const hhmm = v => { const s = String(v ?? '').replace(/\D/g, ''); if (!s) return ''; const p = s.padStart(4, '0').slice(-4); return p.slice(0, 2) + ':' + p.slice(2); };
+const mins = v => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : null; };
+async function routeInfo(school, rid) {
+  if (!rid || Date.now() < routeOffUntil) return null;
+  const key = CITY[school] + ':' + rid, c = routeCache.get(key);
+  if (c && Date.now() - c.t < 86400000) return c.v;
+  try {
+    const it = (await tago('BusRouteInfoInqireService/getRouteInfoIem', { cityCode: CITY[school], routeId: rid }))[0];
+    const v = it ? { from: clip(it.startnodenm, 20), to: clip(it.endnodenm, 20), first: hhmm(it.startvehicletime), last: hhmm(it.endvehicletime),
+      gap: { wd: mins(it.intervaltime), sat: mins(it.intervalsattime), sun: mins(it.intervalsuntime) } } : null;
+    routeCache.set(key, { t: Date.now(), v });
+    return v;
+  } catch (e) {
+    console.log('route_fail', String(e.message || e));
+    if (/SERVICE_KEY|ACCESS|PERMISSION|_20_|_30_/i.test(String(e.message))) routeOffUntil = Date.now() + 600000; // 미신청이면 10분간 시도 안 함
+    return null;
+  }
+}
+// 도착 예정 버스가 없을 때: 이 정류장을 지나는 노선과 막차 시각
+async function passingRoutes(school, stop) {
+  const key = school + ':' + stop.id, c = passCache.get(key);
+  if (c && Date.now() - c.t < 86400000) return c.v;
+  const items = await tago('BusSttnInfoInqireService/getSttnThrghRouteList', { cityCode: CITY[school], nodeid: stop.id, numOfRows: '60' });
+  const seen = new Map();
+  for (const r of items) { const route = clip(r.routeno, 12); if (route && !seen.has(route)) seen.set(route, { route, rid: clip(r.routeid, 30), type: clip(r.routetp, 10) }); }
+  const v = [...seen.values()].slice(0, 6);
+  passCache.set(key, { t: Date.now(), v });
+  return v;
+}
+const publicRoute = (x, info) => ({ route: x.route, min: x.min, left: x.left, type: x.type, info });
+
+async function doBus(school) {
+  if (!SCHOOL_LL[school]) return json({ error: 'invalid' }, 400);
+  const stops = (await nearStops(school)).slice(0, 2);
+  const out = [];
+  for (const s of stops) {
+    let arr = [], err = null, routes = [];
+    try { arr = await arrivals(school, s); } catch (e) { err = String(e.message || e); }
+    arr = await Promise.all(arr.map(async a => publicRoute(a, await routeInfo(school, a.rid))));
+    if (!err && !arr.length) {
+      try { routes = await Promise.all((await passingRoutes(school, s)).map(async r => publicRoute(r, await routeInfo(school, r.rid)))); }
+      catch (e) { console.log('pass_fail', String(e.message || e)); }
+    }
+    out.push({ name: s.name, no: s.no, dist: s.dist, arrivals: arr, routes, error: err });
+  }
+  if (!stops.length) console.log('bus_no_stops', school);
+  return json({ ok: true, stops: out, at: new Date().toISOString(), source: '국토교통부 TAGO' });
+}
+
 const summaryCache = new Map(); // school -> {n, data}
 
 // ---------- 작업별 처리 ----------
@@ -197,7 +315,12 @@ export default async (req, context) => {
   try {
     if (req.method === 'GET') {
       const action = new URL(req.url).searchParams.get('action');
-      if (action === 'ping') return json({ ok: true, ai: !!env('GEMINI_API_KEY'), db: !!(env('SUPABASE_URL') && env('SUPABASE_SERVICE_KEY')) });
+      if (action === 'ping') return json({ ok: true, ai: !!env('GEMINI_API_KEY'), db: !!(env('SUPABASE_URL') && env('SUPABASE_SERVICE_KEY')), bus: !!env('TAGO_API_KEY') });
+      if (action === 'bus') {
+        if (limited(ip, 60)) return json({ error: 'too_many' }, 429);
+        try { return await doBus(new URL(req.url).searchParams.get('school')); }
+        catch (e) { console.log('bus_fail', String(e.message || e)); return json({ ok: false, error: String(e.message || e) }, 200); }
+      }
       if (action === 'stats') return json(publicStats(await stats()));
       return json({ error: 'unknown' }, 404);
     }
