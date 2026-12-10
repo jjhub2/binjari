@@ -197,7 +197,8 @@ async function routeInfo(school, rid) {
     const it = (await tago('BusRouteInfoInqireService/getRouteInfoIem', { cityCode: CITY[school], routeId: rid }))[0];
     const v = it ? { from: clip(it.startnodenm, 20), to: clip(it.endnodenm, 20), first: hhmm(it.startvehicletime), last: hhmm(it.endvehicletime),
       gap: { wd: mins(it.intervaltime), sat: mins(it.intervalsattime), sun: mins(it.intervalsuntime) } } : null;
-    routeCache.set(key, { t: Date.now(), v });
+    if (v) routeCache.set(key, { t: Date.now(), v });
+    else console.log('route_empty', rid);
     return v;
   } catch (e) {
     console.log('route_fail', String(e.message || e));
@@ -328,6 +329,22 @@ export default async (req, context) => {
       if (action === 'tagotest') { // TAGO까지 걸리는 시간 재기 (도시코드 목록 1회 호출, 키는 보여주지 않음)
         if (limited(ip, 10)) return json({ error: 'too_many' }, 429);
         const t0 = Date.now();
+        const sch = new URL(req.url).searchParams.get('school');
+        if (sch && SCHOOL_LL[sch]) { // 노선정보 점검: 도착 버스의 노선ID로 노선정보를 한 번 직접 조회
+          const out = { school: sch };
+          try {
+            const st = (await nearStops(sch))[0]; out.stop = st && st.name;
+            const arr = st ? await arrivals(sch, st) : []; out.arrivals = arr.length;
+            const rid = (arr.find(a => a.rid) || {}).rid; out.rid = rid || null;
+            if (rid) {
+              const qs = new URLSearchParams({ serviceKey: tagoKey(), _type: 'json', cityCode: CITY[sch], routeId: rid });
+              const r = await fetch(`${TAGO}/BusRouteInfoInqireService/getRouteInfoIem?${qs}`, { signal: AbortSignal.timeout(TAGO_MS) });
+              out.status = r.status; out.raw = (await r.text()).slice(0, 400);
+            }
+          } catch (e) { out.error = String(e.message || e); }
+          out.ms = Date.now() - t0;
+          return json(out);
+        }
         try { const items = await tago('ArvlInfoInqireService/getCtyCodeList', {}); return json({ ok: true, ms: Date.now() - t0, cities: items.length }); }
         catch (e) { return json({ ok: false, ms: Date.now() - t0, error: String(e.message || e) }); }
       }
