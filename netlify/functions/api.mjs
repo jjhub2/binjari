@@ -127,7 +127,20 @@ function tagoKey() {
   if (!k) throw new Error('no_tago_key');
   try { return k.includes('%') ? decodeURIComponent(k) : k; } catch { return k; } // Encoding 키를 넣었어도 동작하게
 }
+// 공공데이터포털은 동시에 열 수 있는 연결 수가 정해져 있어서("가용한 세션이 존재하지 않습니다"),
+// 한 번에 최대 TAGO_MAX개만 보내고 나머지는 줄을 세운다. 세션 부족 오류는 잠깐 쉬고 한 번 더 시도한다.
+const TAGO_MAX = 3; let tagoActive = 0; const tagoQueue = [];
+async function tagoSlot() { if (tagoActive < TAGO_MAX) { tagoActive++; return; } await new Promise(r => tagoQueue.push(r)); tagoActive++; }
+function tagoFree() { tagoActive--; const n = tagoQueue.shift(); if (n) n(); }
 async function tago(path, params, ms = TAGO_MS) {
+  for (let i = 0; ; i++) {
+    await tagoSlot();
+    try { return await tagoOnce(path, params, ms); }
+    catch (e) { if (i === 0 && /세션|_99_/.test(String(e.message))) { await new Promise(r => setTimeout(r, 800)); continue; } throw e; }
+    finally { tagoFree(); }
+  }
+}
+async function tagoOnce(path, params, ms) {
   const qs = new URLSearchParams({ serviceKey: tagoKey(), _type: 'json', pageNo: '1', ...params });
   const r = await fetch(`${TAGO}/${path}?${qs}`, { signal: AbortSignal.timeout(ms) });
   const t = await r.text();
@@ -267,14 +280,14 @@ async function schoolRoutes(school, origin, ms) {
   const m = new Map();
   for (const r of lists) if (r.status === 'fulfilled') for (const x of r.value) if (x.rid && !m.has(x.rid)) m.set(x.rid, x);
   if (!m.size) for (const s of origin) { try { for (const a of await arrivals(school, s)) if (a.rid && !m.has(a.rid)) m.set(a.rid, a); } catch {} }
-  return [...m.values()].slice(0, 20);
+  return [...m.values()].slice(0, 12);
 }
 async function doRoute(school, lat, lng) {
   if (!SCHOOL_LL[school] || !Number.isFinite(lat) || !Number.isFinite(lng)) return json({ error: 'invalid' }, 400);
   const home = SCHOOL_LL[school], direct = meters(home, [lat, lng]);
   if (direct > 15000) return json({ error: 'too_far' }, 400);
   const t0 = Date.now();
-  const origin = (await nearStops(school)).slice(0, 3);
+  const origin = (await nearStops(school)).slice(0, 2);
   if (direct <= 700) return json({ ok: true, walkOnly: true, direct, options: [] });
   const [dest, routes] = await Promise.all([destStops(school, lat, lng, 4000), schoolRoutes(school, origin, 4000)]);
   if (!dest.length) return json({ ok: true, direct, options: [], note: 'no_dest_stop' });
@@ -313,7 +326,7 @@ async function doRoute(school, lat, lng) {
 }
 // 지도 화면을 열 때 미리 불러 두기 (노선별 정류장 목록)
 async function warmRoutes(school) {
-  const origin = (await nearStops(school)).slice(0, 3);
+  const origin = (await nearStops(school)).slice(0, 2);
   const routes = await schoolRoutes(school, origin, 4000);
   const r = await Promise.allSettled(routes.map(x => routeStops(school, x.rid, 4500)));
   return json({ ok: true, routes: routes.length, loaded: r.filter(x => x.status === 'fulfilled' && x.value.length).length });
