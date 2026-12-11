@@ -75,6 +75,12 @@ input:focus,textarea:focus,select:focus,button:focus-visible{outline:2px solid v
 .pin{width:16px;height:16px;border-radius:50%;background:#fff;border:4px solid #B3205A;box-shadow:0 1px 4px rgba(0,0,0,.35)}
 .pinl{position:absolute;left:50%;top:18px;transform:translateX(-50%);white-space:nowrap;font-size:12px;font-weight:700;background:rgba(255,255,255,.9);padding:1px 6px;border-radius:6px}
 .rl{font-size:11px;color:#5F6E77;background:rgba(255,255,255,.85);padding:0 4px;border-radius:4px;white-space:nowrap}
+.bstop{width:20px;height:20px;border-radius:6px;background:#275C8F;color:#fff;font-size:11px;font-weight:700;display:grid;place-items:center;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.35)}
+.bstop.on{background:#B3205A}
+.rtb{margin-top:6px;border:0;background:#275C8F;color:#fff;border-radius:8px;padding:7px 10px;font:inherit;font-size:12.5px;font-weight:700;min-height:34px;width:100%}
+.ropt{display:grid;grid-template-columns:auto 1fr;gap:4px 10px;border:1px solid var(--line);border-radius:12px;padding:9px 11px;background:#fff;font:inherit;text-align:left;width:100%}
+.ropt.on{border-color:#275C8F;box-shadow:0 0 0 1px #275C8F}
+.ropt .rn{grid-row:span 2}
 .mapsw{position:absolute;right:8px;top:8px;z-index:500;border:1px solid var(--line);background:#fff;border-radius:999px;font:inherit;font-size:12px;padding:5px 10px;min-height:32px}
 .tl{display:flex;flex-direction:column}.tli{display:grid;grid-template-columns:18px 1fr;gap:10px;font-size:14px;padding-bottom:12px;position:relative}
 .tli::before{content:"";position:absolute;left:8px;top:18px;bottom:0;width:2px;background:var(--line)}.tli:last-child::before{display:none}
@@ -328,10 +334,11 @@ function routeLine(i,noLast){if(!i)return'';const d=new Date().getDay(),g=d===0?
   if(i.from&&i.to)p.push(i.from===i.to?esc(i.from)+' 기점 순환':esc(i.from)+' → '+esc(i.to));if(g)p.push((d===0?'일요일':d===6?'토요일':'평일')+' 배차 약 '+esc(g)+'분');
   if(i.first&&i.last&&!noLast)p.push('첫차 '+esc(i.first)+' · 막차 '+esc(i.last));
   return p.length?`<span class="s" style="grid-column:1/-1;margin:-2px 0 4px">${p.join(' · ')}</span>`:''}
-let BUS_T=null;
+let BUS_T=null;const BUSV={},WARM={};
 async function loadBus(sid){
   clearTimeout(BUS_T);const box=$('busbox');if(!box)return;
   let v=null;try{const r=await fetch('/api?action=bus&school='+encodeURIComponent(sid),{signal:AbortSignal.timeout(20000),cache:'no-store'});v=await r.json()}catch(e){}
+  if(v&&v.ok)BUSV[sid]=v;
   const b=$('busbox');if(!b||S.sid!==sid)return;
   const head='<b>학교 근처 정류장 · 곧 오는 버스</b>';
   if(!v||!v.ok){b.innerHTML=head+'<span class="s" style="color:var(--ink)">지금은 버스 도착 정보를 불러올 수 없어요.</span>';return}
@@ -383,6 +390,7 @@ function mapScreen(m){
   m.innerHTML=`<h2>우리 학교 주변 지도</h2>
   <div class="chips" id="mchips">${KEYS.filter(x=>x!=='food'&&x!=='cafe'&&x!=='conv').map(x=>`<button class="chip ${x===S.mapCat?'on':''}" data-k="${x}">${esc(CAT[x])}</button>`).join('')}</div>
   <div class="map" id="mapbox"></div>
+  <div id="rbox" style="display:flex;flex-direction:column;gap:8px"></div>
   <div class="box" id="mbox"></div>
   <p class="s" id="mnote"></p>`;
   const box=()=>{const k=S.mapCat;$('mbox').innerHTML=`<div style="display:flex;justify-content:space-between"><b>${esc(CAT[k])}</b><span>반경 1.5km <b style="color:${s.counts[k]?'var(--ink)':'var(--ac)'}">${s.counts[k]}곳</b>${s.cntNote&&s.cntNote[k]?' <span class="s">('+esc(s.cntNote[k])+')</span>':''}</span></div>
@@ -398,7 +406,7 @@ function mapScreen(m){
     if(view==='real'&&canReal){
       mb.innerHTML='<div class="lf" id="lf"></div><button class="mapsw" id="sw">단순 보기</button>';
       draw=realMap(s,()=>{TILES=false;MAPVIEW='simple';use('simple');toast('배경 지도를 불러오지 못해 단순 보기로 바꿨어요')});
-      $('mnote').textContent='점은 상가정보(2026.9)의 실제 점포 위치, 원은 학교에서 500m·1km·1.5km·2km. 점을 누르면 업종과 거리가 보여요. 배경 지도 © OpenStreetMap';
+      $('mnote').textContent='점은 상가정보(2026.9)의 실제 점포 위치, 원은 학교에서 500m·1km·1.5km·2km. 점을 누르면 업종과 거리가 보이고, 학교에서 버스로 가는 방법을 찾을 수 있어요. 파란 B는 학교 근처 정류장(누르면 곧 오는 버스). 버스 정보 국토교통부 TAGO · 배경 지도 © OpenStreetMap';
     }else{
       mb.innerHTML='<svg id="mp" viewBox="-2100 -2100 4200 4200"></svg>'+(canReal?'<button class="mapsw" id="sw">실제 지도</button>':'');
       draw=()=>svgMap(s);
@@ -435,12 +443,43 @@ function realMap(s,fail){
   const oth=L.layerGroup().addTo(map),sel=L.layerGroup().addTo(map);
   L.marker([la,lo],{zIndexOffset:1000,keyboard:false,icon:L.divIcon({className:'',html:`<div class="pin"></div><span class="pinl">${esc(s.short)}</span>`,iconSize:[16,16],iconAnchor:[8,8]})}).addTo(map);
   let msg=null;
-  return ()=>{
+  /* 버스: 학교 근처 정류장과 클릭한 곳까지의 직행 노선 */
+  const busL=L.layerGroup().addTo(map),rtL=L.layerGroup().addTo(map);
+  const stopIcon=on=>L.divIcon({className:'',html:`<div class="bstop${on?' on':''}">B</div>`,iconSize:[20,20],iconAnchor:[10,10]});
+  const drawStops=v=>{busL.clearLayers();if(!v||!v.ok)return;v.stops.forEach(st=>{if(!Number.isFinite(st.lat))return;
+    const arr=st.arrivals.length?st.arrivals.map(a=>`${esc(a.route)}번 ${a.min<=1?'곧 도착':esc(a.min)+'분 후'}`).join('<br>'):'지금 도착 예정 버스 없음';
+    L.marker([st.lat,st.lng],{icon:stopIcon(false),zIndexOffset:500}).bindPopup(`<b>${esc(st.name)} 정류장</b><br>${arr}<br><span style="color:#5F6E77;font-size:11px">TAGO 실시간 · ${new Date(v.at).getHours()}:${String(new Date(v.at).getMinutes()).padStart(2,'0')} 기준</span>`).addTo(busL)})};
+  if(BUSV[s.id])drawStops(BUSV[s.id]);
+  fetch('/api?action=bus&school='+s.id,{signal:AbortSignal.timeout(20000),cache:'no-store'}).then(r=>r.json()).then(v=>{if(v&&v.ok){BUSV[s.id]=v;if(MAP===map)drawStops(v)}}).catch(()=>{});
+  if(!WARM[s.id]){WARM[s.id]=1;fetch('/api?action=routewarm&school='+s.id,{signal:AbortSignal.timeout(20000)}).catch(()=>{})}
+  const drawOpt=(o,tgt)=>{rtL.clearLayers();if(!o)return;
+    L.polyline([[la,lo],[o.board.lat,o.board.lng]],{color:'#5F6E77',weight:3,dashArray:'4 6'}).addTo(rtL);
+    L.polyline(o.path,{color:'#275C8F',weight:5,opacity:.85}).addTo(rtL);
+    L.polyline([[o.alight.lat,o.alight.lng],tgt],{color:'#5F6E77',weight:3,dashArray:'4 6'}).addTo(rtL);
+    L.marker([o.board.lat,o.board.lng],{icon:stopIcon(true),zIndexOffset:900}).bindTooltip(esc(o.board.name)+' 승차',{permanent:true,direction:'top',offset:[0,-10]}).addTo(rtL);
+    L.marker([o.alight.lat,o.alight.lng],{icon:stopIcon(true),zIndexOffset:900}).bindTooltip(esc(o.alight.name)+' 하차',{permanent:true,direction:'top',offset:[0,-10]}).addTo(rtL);
+    map.fitBounds(L.latLngBounds([[la,lo],tgt,...o.path]),{padding:[30,30]})};
+  const routeUI=async(lat,lng,nm)=>{const rb=$('rbox');if(!rb)return;rtL.clearLayers();map.closePopup();
+    rb.innerHTML=`<div class="box"><b>${esc(nm)}까지 버스</b><span class="s"><span class="spin"></span>학교 앞 정류장을 지나는 노선을 확인하는 중</span></div>`;
+    let v=null;try{const r=await fetch(`/api?action=route&school=${s.id}&lat=${lat}&lng=${lng}`,{signal:AbortSignal.timeout(20000),cache:'no-store'});v=await r.json()}catch(e){}
+    if(MAP!==map||!$('rbox'))return;
+    const foot='<span class="s">환승 없이 한 번에 가는 노선만 찾아요. 정류장 순서로 찾은 결과라 걸리는 시간은 계산하지 않아요. 파란 선은 정류장을 이은 선이라 실제 도로와 다를 수 있어요.</span>';
+    let body;
+    if(!v||!v.ok)body='<span class="s" style="color:var(--ink)">지금은 버스 경로를 불러올 수 없어요. 잠시 뒤 다시 눌러 주세요.</span>';
+    else if(v.walkOnly)body=`<span class="s" style="color:var(--ink)">학교에서 직선 ${kmTxt(v.direct/1000)}라 걸어가는 게 빨라요.</span>`;
+    else if(!v.options.length)body=`<span class="s" style="color:var(--ink)">${v.note==='no_dest_stop'?'목적지 600m 안에 정류장이 없어요.':'학교 앞 정류장에서 환승 없이 한 번에 가는 버스를 찾지 못했어요.'}</span>`+foot;
+    else{const dn=new Date().getDay(),gk=dn===0?'sun':dn===6?'sat':'wd';
+      body=v.options.map((o,i)=>`<button class="ropt${i?'':' on'}" data-i="${i}"><span class="rn">${esc(o.route)}</span><span><b>${esc(o.board.name)}</b> 승차 → ${o.stops}정류장 → <b>${esc(o.alight.name)}</b> 하차</span><span class="s">${o.min!=null?(o.min<=1?'곧 도착':o.min+'분 후 도착'):'지금 도착 예정 정보 없음'}${o.gap&&o.gap[gk]?' · 배차 약 '+o.gap[gk]+'분':''} · 내려서 ${kmTxt(o.walk/1000)} 걸음</span></button>`).join('')+foot}
+    $('rbox').innerHTML=`<div class="box"><b>${esc(nm)}까지 버스</b>${body}</div>`;
+    if(v&&v.ok&&v.options.length){drawOpt(v.options[0],[lat,lng]);$('rbox').querySelectorAll('.ropt').forEach(b=>b.onclick=()=>{$('rbox').querySelectorAll('.ropt').forEach(x=>x.classList.toggle('on',x===b));drawOpt(v.options[+b.dataset.i],[lat,lng])})}
+  };
+  map.on('popupopen',e=>{const b=e.popup.getElement().querySelector('.rtb');if(b)b.onclick=()=>routeUI(+b.dataset.lat,+b.dataset.lng,b.dataset.nm)});
+  return ()=>{rtL.clearLayers();if($('rbox'))$('rbox').innerHTML='';
     const k=S.mapCat,ki=KEYS.indexOf(k);oth.clearLayers();sel.clearLayers();if(msg){map.removeLayer(msg);msg=null}
     let n=0;
     s.pts.forEach(p=>{const d=Math.hypot(p[0],p[1]);const on=p[2]===ki;
       const c=L.circleMarker(toLL(p[0],p[1]),on?{radius:7,color:'#fff',weight:2,fillColor:COL[k],fillOpacity:1}:{radius:3.5,stroke:false,fillColor:'#6B7880',fillOpacity:.45,interactive:false});
-      if(on){n++;c.bindPopup(`<b>${esc(CAT[k])}</b><br>학교에서 직선 ${kmTxt(d/1000)}${d<=1500?' · 걸어서 가능':''}`);sel.addLayer(c)}else oth.addLayer(c)});
+      if(on){n++;const ll=toLL(p[0],p[1]);c.bindPopup(`${p[3]?'<b>'+esc(p[3])+'</b><br><span style="color:#5F6E77">'+esc(CAT[k])+'</span>':'<b>'+esc(CAT[k])+'</b>'}<br>학교에서 직선 ${kmTxt(d/1000)}${d<=1500?' · 걸어서 가능':''}<button class="rtb" data-lat="${ll[0].toFixed(6)}" data-lng="${ll[1].toFixed(6)}" data-nm="${esc(p[3]||CAT[k])}">학교에서 버스로 가기</button>`);sel.addLayer(c)}else oth.addLayer(c)});
     if(!n)msg=L.marker(toLL(0,1750),{interactive:false,icon:L.divIcon({className:'',html:`<span class="rl" style="color:#B3205A;font-weight:700;font-size:13px;transform:translateX(-50%);display:inline-block">${s.counts[k]?'이 업종은 지도 좌표 자료가 없어요':'반경 2km 안에 '+esc(jo(CAT[k],'이','가'))+' 없어요'}</span>`,iconSize:null})}).addTo(map);
   };
 }
