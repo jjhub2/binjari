@@ -127,14 +127,16 @@ function tagoKey() {
   if (!k) throw new Error('no_tago_key');
   try { return k.includes('%') ? decodeURIComponent(k) : k; } catch { return k; } // Encoding 키를 넣었어도 동작하게
 }
-async function tago(path, params) {
+async function tago(path, params, ms = TAGO_MS) {
   const qs = new URLSearchParams({ serviceKey: tagoKey(), _type: 'json', pageNo: '1', ...params });
-  const r = await fetch(`${TAGO}/${path}?${qs}`, { signal: AbortSignal.timeout(TAGO_MS) });
+  const r = await fetch(`${TAGO}/${path}?${qs}`, { signal: AbortSignal.timeout(ms) });
   const t = await r.text();
   let d; try { d = JSON.parse(t); } catch {
     const m = t.match(/<returnAuthMsg>([^<]+)|<errMsg>([^<]+)|<resultMsg>([^<]+)/);
     throw new Error('tago_' + r.status + (m ? '_' + (m[1] || m[2] || m[3]) : ''));
   }
+  const cm = d?.OpenAPI_ServiceResponse?.cmmMsgHeader; // 키 미등록 등 게이트웨이 오류 (JSON 형식)
+  if (cm) throw new Error('tago_' + r.status + '_' + (cm.errMsg || cm.returnAuthMsg || 'error'));
   const head = d?.response?.header;
   if (head && head.resultCode && head.resultCode !== '00') throw new Error('tago_' + head.resultCode + '_' + (head.resultMsg || ''));
   const it = d?.response?.body?.items?.item;
@@ -159,7 +161,7 @@ async function nearStops(school) {
     if (r.status !== 'fulfilled') continue;
     for (const s of r.value) {
       if (!s.nodeid || String(s.citycode || CITY[school]) !== CITY[school]) continue;
-      if (!seen.has(s.nodeid)) seen.set(s.nodeid, { id: String(s.nodeid), name: clip(s.nodenm, 30), no: clip(s.nodeno, 12), dist: meters([la, lo], [+s.gpslati, +s.gpslong]) });
+      if (!seen.has(s.nodeid)) seen.set(s.nodeid, { id: String(s.nodeid), name: clip(s.nodenm, 30), no: clip(s.nodeno, 12), lat: +s.gpslati, lng: +s.gpslong, dist: meters([la, lo], [+s.gpslati, +s.gpslong]) });
     }
   }
   if (!seen.size && res.some(r => r.status === 'rejected')) throw res.find(r => r.status === 'rejected').reason; // 실패를 '정류장 없음'으로 저장하지 않음
@@ -213,7 +215,7 @@ async function passingRoutes(school, stop) {
   const items = await tago('BusSttnInfoInqireService/getSttnThrghRouteList', { cityCode: CITY[school], nodeid: stop.id, numOfRows: '60' });
   const seen = new Map();
   for (const r of items) { const route = clip(r.routeno, 12); if (route && !seen.has(route)) seen.set(route, { route, rid: clip(r.routeid, 30), type: clip(r.routetp, 10) }); }
-  const v = [...seen.values()].slice(0, 6);
+  const v = [...seen.values()].slice(0, 30);
   passCache.set(key, { t: Date.now(), v });
   return v;
 }
@@ -228,13 +230,93 @@ async function doBus(school) {
     try { arr = await arrivals(school, s); } catch (e) { err = String(e.message || e); }
     arr = await Promise.all(arr.map(async a => publicRoute(a, await routeInfo(school, a.rid))));
     if (!err && !arr.length) {
-      try { routes = await Promise.all((await passingRoutes(school, s)).map(async r => publicRoute(r, await routeInfo(school, r.rid)))); }
+      try { routes = await Promise.all((await passingRoutes(school, s)).slice(0, 6).map(async r => publicRoute(r, await routeInfo(school, r.rid)))); }
       catch (e) { console.log('pass_fail', String(e.message || e)); }
     }
-    return { name: s.name, no: s.no, dist: s.dist, arrivals: arr, routes, error: err };
+    return { name: s.name, no: s.no, dist: s.dist, lat: s.lat, lng: s.lng, arrivals: arr, routes, error: err };
   }));
   if (!stops.length) console.log('bus_no_stops', school);
   return json({ ok: true, stops: out, at: new Date().toISOString(), source: '국토교통부 TAGO', ms: Date.now() - t0 });
+}
+
+// ---------- 클릭한 곳까지 버스 (환승 없는 직행만) ----------
+// 학교 근처 정류장을 지나는 노선 가운데, 목적지 근처 정류장을 그 뒤 순서로 지나는 노선을 찾는다.
+// TAGO에는 길찾기 기능이 없어서 정류장 순서로만 판단한다. 소요 시간은 계산하지 않는다.
+const rsCache = new Map(), destCache = new Map();
+async function routeStops(school, rid, ms) {
+  const key = CITY[school] + ':' + rid, c = rsCache.get(key);
+  if (c && Date.now() - c.t < 86400000) return c.v;
+  const items = await tago('BusRouteInfoInqireService/getRouteAcctoThrghSttnList', { cityCode: CITY[school], routeId: rid, numOfRows: '400' }, ms);
+  const v = items.map(s => ({ id: String(s.nodeid), name: clip(s.nodenm, 30), ord: Number(s.nodeord), lat: +s.gpslati, lng: +s.gpslong }))
+    .filter(s => s.id && Number.isFinite(s.ord)).sort((a, b) => a.ord - b.ord);
+  if (v.length) rsCache.set(key, { t: Date.now(), v });
+  return v;
+}
+async function destStops(school, lat, lng, ms) {
+  const key = school + ':' + lat.toFixed(4) + ',' + lng.toFixed(4), c = destCache.get(key);
+  if (c && Date.now() - c.t < 86400000) return c.v;
+  const items = await tago('BusSttnInfoInqireService/getCrdntPrxmtSttnList', { gpsLati: lat.toFixed(6), gpsLong: lng.toFixed(6), numOfRows: '30' }, ms);
+  const v = items.filter(s => s.nodeid && String(s.citycode || CITY[school]) === CITY[school])
+    .map(s => ({ id: String(s.nodeid), name: clip(s.nodenm, 30), walk: meters([lat, lng], [+s.gpslati, +s.gpslong]) }))
+    .filter(s => s.walk <= 600).sort((a, b) => a.walk - b.walk).slice(0, 8);
+  destCache.set(key, { t: Date.now(), v });
+  return v;
+}
+async function schoolRoutes(school, origin, ms) {
+  const lists = await Promise.allSettled(origin.map(s => passingRoutes(school, s)));
+  const m = new Map();
+  for (const r of lists) if (r.status === 'fulfilled') for (const x of r.value) if (x.rid && !m.has(x.rid)) m.set(x.rid, x);
+  if (!m.size) for (const s of origin) { try { for (const a of await arrivals(school, s)) if (a.rid && !m.has(a.rid)) m.set(a.rid, a); } catch {} }
+  return [...m.values()].slice(0, 20);
+}
+async function doRoute(school, lat, lng) {
+  if (!SCHOOL_LL[school] || !Number.isFinite(lat) || !Number.isFinite(lng)) return json({ error: 'invalid' }, 400);
+  const home = SCHOOL_LL[school], direct = meters(home, [lat, lng]);
+  if (direct > 15000) return json({ error: 'too_far' }, 400);
+  const t0 = Date.now();
+  const origin = (await nearStops(school)).slice(0, 3);
+  if (direct <= 700) return json({ ok: true, walkOnly: true, direct, options: [] });
+  const [dest, routes] = await Promise.all([destStops(school, lat, lng, 4000), schoolRoutes(school, origin, 4000)]);
+  if (!dest.length) return json({ ok: true, direct, options: [], note: 'no_dest_stop' });
+  const lists = await Promise.allSettled(routes.map(r => routeStops(school, r.rid, 4000)));
+  const oIds = new Map(origin.map(s => [s.id, s])), dIds = new Map(dest.map(s => [s.id, s]));
+  const opts = [];
+  routes.forEach((r, i) => {
+    if (lists[i].status !== 'fulfilled') return;
+    const st = lists[i].value; let best = null;
+    for (let a = 0; a < st.length; a++) {
+      const o = oIds.get(st[a].id); if (!o) continue;
+      for (let b = a + 1; b < st.length && b - a <= 45; b++) {
+        const d = dIds.get(st[b].id); if (!d) continue;
+        const cost = (b - a) * 1.2 + o.dist / 75 + d.walk / 75; // 정류장 수 + 양쪽 걷는 시간(분)을 대략 더한 값
+        if (!best || cost < best.cost) best = { cost, a, b, o, d };
+        break;
+      }
+    }
+    if (best) opts.push({ r, st, ...best });
+  });
+  opts.sort((x, y) => x.cost - y.cost);
+  const seenNo = new Set(), top = [];
+  for (const x of opts) { if (seenNo.has(x.r.route)) continue; seenNo.add(x.r.route); top.push(x); if (top.length >= 3) break; }
+  const left = Math.max(1000, 8500 - (Date.now() - t0));
+  const out = await Promise.all(top.map(async x => {
+    let min = null;
+    try { const arr = await Promise.race([arrivals(school, x.o), new Promise((_, j) => setTimeout(() => j(new Error('slow')), Math.min(left, 2500)))]);
+      const hit = arr.find(a => a.route === x.r.route); if (hit) min = hit.min; } catch {}
+    let info = routeCache.get(CITY[school] + ':' + x.r.rid)?.v || null;
+    if (!info) { try { info = await Promise.race([routeInfo(school, x.r.rid), new Promise(r => setTimeout(() => r(null), Math.min(left, 2500)))]); } catch {} }
+    return { route: x.r.route, type: x.r.type || '', stops: x.b - x.a, walk: x.d.walk, min, gap: info ? info.gap : null,
+      board: { name: x.o.name, dist: x.o.dist, lat: x.o.lat, lng: x.o.lng }, alight: { name: x.d.name, lat: x.st[x.b].lat, lng: x.st[x.b].lng },
+      path: x.st.slice(x.a, x.b + 1).map(s => [+s.lat.toFixed(5), +s.lng.toFixed(5)]) };
+  }));
+  return json({ ok: true, direct, options: out, checked: routes.length, ms: Date.now() - t0 });
+}
+// 지도 화면을 열 때 미리 불러 두기 (노선별 정류장 목록)
+async function warmRoutes(school) {
+  const origin = (await nearStops(school)).slice(0, 3);
+  const routes = await schoolRoutes(school, origin, 4000);
+  const r = await Promise.allSettled(routes.map(x => routeStops(school, x.rid, 4500)));
+  return json({ ok: true, routes: routes.length, loaded: r.filter(x => x.status === 'fulfilled' && x.value.length).length });
 }
 
 const summaryCache = new Map(); // school -> {n, data}
@@ -326,6 +408,12 @@ export default async (req, context) => {
         try { return await doBus(new URL(req.url).searchParams.get('school')); }
         catch (e) { console.log('bus_fail', String(e.message || e)); return json({ ok: false, error: String(e.message || e) }, 200); }
       }
+      if (action === 'route' || action === 'routewarm') {
+        if (limited(ip, 40)) return json({ error: 'too_many' }, 429);
+        const sp = new URL(req.url).searchParams;
+        try { return action === 'route' ? await doRoute(sp.get('school'), parseFloat(sp.get('lat')), parseFloat(sp.get('lng'))) : await warmRoutes(sp.get('school')); }
+        catch (e) { console.log('route_find_fail', String(e.message || e)); return json({ ok: false, error: String(e.message || e) }, 200); }
+      }
       if (action === 'tagotest') { // TAGO까지 걸리는 시간 재기 (도시코드 목록 1회 호출, 키는 보여주지 않음)
         if (limited(ip, 10)) return json({ error: 'too_many' }, 429);
         const t0 = Date.now();
@@ -340,6 +428,11 @@ export default async (req, context) => {
               const qs = new URLSearchParams({ serviceKey: tagoKey(), _type: 'json', cityCode: CITY[sch], routeId: rid });
               const r = await fetch(`${TAGO}/BusRouteInfoInqireService/getRouteInfoIem?${qs}`, { signal: AbortSignal.timeout(TAGO_MS) });
               out.status = r.status; out.raw = (await r.text()).slice(0, 400);
+            }
+            if (new URL(req.url).searchParams.get('deep') && st) { // 길 안내에 쓰는 두 API 점검
+              try { const pr = await passingRoutes(sch, st); out.passing = pr.length; out.passingSample = pr.slice(0, 5).map(x => x.route); } catch (e) { out.passingError = String(e.message || e); }
+              const rid2 = rid || (passCache.get(sch + ':' + st.id)?.v || [])[0]?.rid;
+              if (rid2) { try { const rs = await routeStops(sch, rid2); out.routeStops = rs.length; out.routeStopsSample = rs.slice(0, 3).map(s => s.name); } catch (e) { out.routeStopsError = String(e.message || e); } }
             }
           } catch (e) { out.error = String(e.message || e); }
           out.ms = Date.now() - t0;
