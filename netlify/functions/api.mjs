@@ -116,7 +116,7 @@ const publicStats = s => ({ ok: true, counts: s.counts, total: s.total, recent: 
 
 // ---------- 버스 도착정보 (국토교통부 TAGO) ----------
 // 정류장 위치는 하루, 도착 정보는 45초 동안 저장해 두고 다시 쓴다 (개발계정 하루 10,000회 제한)
-const SCHOOL_LL = { dgu: [35.8650, 129.1903], uiduk: [36.0128, 129.2842], sgj: [35.8314, 129.1603], handong: [36.1027, 129.3892], postech: [36.0113, 129.3208], sunlin: [36.0897, 129.3343] };
+const SCHOOL_LL = { dgu: [35.864793, 129.191038], uiduk: [36.016108, 129.282592], sgj: [35.829264, 129.16324], handong: [36.102299, 129.389258], postech: [36.010589, 129.321302], sunlin: [36.090782, 129.33315] }; // 상가정보 분석 기준점 (화면과 같음)
 const CITY = { dgu: '37020', uiduk: '37020', sgj: '37020', handong: '37010', postech: '37010', sunlin: '37010' }; // 경주 37020, 포항 37010
 const TAGO = 'https://apis.data.go.kr/1613000';
 const TAGO_MS = 8500; // Netlify 무료 함수는 한 번에 약 10초까지만 돈다
