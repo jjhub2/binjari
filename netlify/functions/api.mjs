@@ -182,6 +182,26 @@ async function nearStops(school) {
   stopCache.set(school, { t: Date.now(), v });
   return v;
 }
+// 학교마다 팀이 확인한 정류장 번호 (지도 표시·길 안내 출발점). 없는 학교는 좌표 근처 검색 결과를 쓴다
+const PIN_STOPS = { dgu: ['01104', '01105', '01469', '01200', '01470', '01472'] }; // 동국대학교 2, 석장동 2, 석장동입구, 화랑마을
+const pinCache = new Map();
+async function schoolStops(school) {
+  const nos = PIN_STOPS[school];
+  if (!nos) return nearStops(school);
+  const c = pinCache.get(school);
+  if (c && Date.now() - c.t < 86400000) return c.v;
+  const [la, lo] = SCHOOL_LL[school];
+  const res = await Promise.allSettled(nos.map(no => tago('BusSttnInfoInqireService/getSttnNoList', { cityCode: CITY[school], nodeNo: no, numOfRows: '10' })));
+  const v = [];
+  res.forEach((r, i) => {
+    if (r.status !== 'fulfilled') return;
+    const s = r.value.find(x => String(x.nodeno).padStart(5, '0') === nos[i]) || null;
+    if (s && s.nodeid) v.push({ id: String(s.nodeid), name: clip(s.nodenm, 30), no: nos[i], lat: +s.gpslati, lng: +s.gpslong, dist: meters([la, lo], [+s.gpslati, +s.gpslong]) });
+  });
+  if (!v.length) { console.log('pin_fail', school, res.map(r => r.status === 'rejected' ? String(r.reason?.message || r.reason) : 'empty').join('|')); return nearStops(school); }
+  pinCache.set(school, { t: Date.now(), v });
+  return v;
+}
 async function arrivals(school, stop) {
   const key = school + ':' + stop.id, c = arrCache.get(key);
   if (c && Date.now() - c.t < 45000) return c.v;
@@ -237,7 +257,7 @@ const publicRoute = (x, info) => ({ route: x.route, min: x.min, left: x.left, ty
 async function doBus(school) {
   if (!SCHOOL_LL[school]) return json({ error: 'invalid' }, 400);
   const t0 = Date.now();
-  const stops = (await nearStops(school)).slice(0, 2);
+  const all = await schoolStops(school), stops = all.slice(0, 2);
   const out = await Promise.all(stops.map(async s => {
     let arr = [], err = null, routes = [];
     try { arr = await arrivals(school, s); } catch (e) { err = String(e.message || e); }
@@ -249,7 +269,8 @@ async function doBus(school) {
     return { name: s.name, no: s.no, dist: s.dist, lat: s.lat, lng: s.lng, arrivals: arr, routes, error: err };
   }));
   if (!stops.length) console.log('bus_no_stops', school);
-  return json({ ok: true, stops: out, at: new Date().toISOString(), source: '국토교통부 TAGO', ms: Date.now() - t0 });
+  const more = all.slice(2).map(s => ({ id: s.id, name: s.name, no: s.no, dist: s.dist, lat: s.lat, lng: s.lng, arrivals: null })); // 지도에만 표시, 누르면 따로 조회
+  return json({ ok: true, stops: out.map((o, i) => ({ id: stops[i].id, ...o })).concat(more), at: new Date().toISOString(), source: '국토교통부 TAGO', ms: Date.now() - t0 });
 }
 
 // ---------- 클릭한 곳까지 버스 (환승 없는 직행만) ----------
@@ -282,13 +303,14 @@ async function schoolRoutes(school, origin, ms) {
   if (!m.size) for (const s of origin) { try { for (const a of await arrivals(school, s)) if (a.rid && !m.has(a.rid)) m.set(a.rid, a); } catch {} }
   return [...m.values()].slice(0, 12);
 }
-async function doRoute(school, lat, lng) {
+async function doRoute(school, lat, lng, from) {
   if (!SCHOOL_LL[school] || !Number.isFinite(lat) || !Number.isFinite(lng)) return json({ error: 'invalid' }, 400);
   const home = SCHOOL_LL[school], direct = meters(home, [lat, lng]);
   if (direct > 15000) return json({ error: 'too_far' }, 400);
   const t0 = Date.now();
-  const origin = (await nearStops(school)).slice(0, 2);
-  if (direct <= 700) return json({ ok: true, walkOnly: true, direct, options: [] });
+  let origin = await schoolStops(school);
+  if (from) { const f = origin.find(s => s.id === from); if (!f) return json({ error: 'invalid_from' }, 400); origin = [f]; } // 학생이 고른 출발 정류장
+  if (direct <= 700 && !from) return json({ ok: true, walkOnly: true, direct, options: [] });
   const [dest, routes] = await Promise.all([destStops(school, lat, lng, 4000), schoolRoutes(school, origin, 4000)]);
   if (!dest.length) return json({ ok: true, direct, options: [], note: 'no_dest_stop' });
   const lists = await Promise.allSettled(routes.map(r => routeStops(school, r.rid, 4000)));
@@ -326,7 +348,7 @@ async function doRoute(school, lat, lng) {
 }
 // 지도 화면을 열 때 미리 불러 두기 (노선별 정류장 목록)
 async function warmRoutes(school) {
-  const origin = (await nearStops(school)).slice(0, 2);
+  const origin = await schoolStops(school);
   const routes = await schoolRoutes(school, origin, 4000);
   const r = await Promise.allSettled(routes.map(x => routeStops(school, x.rid, 4500)));
   return json({ ok: true, routes: routes.length, loaded: r.filter(x => x.status === 'fulfilled' && x.value.length).length });
@@ -421,10 +443,20 @@ export default async (req, context) => {
         try { return await doBus(new URL(req.url).searchParams.get('school')); }
         catch (e) { console.log('bus_fail', String(e.message || e)); return json({ ok: false, error: String(e.message || e) }, 200); }
       }
+      if (action === 'stoparr') { // 지도에서 누른 정류장의 도착 정보
+        if (limited(ip, 60)) return json({ error: 'too_many' }, 429);
+        const sp = new URL(req.url).searchParams, sch = sp.get('school');
+        try {
+          if (!SCHOOL_LL[sch]) return json({ error: 'invalid' }, 400);
+          const st = (await schoolStops(sch)).find(s => s.id === sp.get('id'));
+          if (!st) return json({ error: 'invalid' }, 400);
+          return json({ ok: true, name: st.name, arrivals: (await arrivals(sch, st)).map(a => ({ route: a.route, min: a.min, left: a.left })), at: new Date().toISOString() });
+        } catch (e) { return json({ ok: false, error: String(e.message || e) }, 200); }
+      }
       if (action === 'route' || action === 'routewarm') {
         if (limited(ip, 40)) return json({ error: 'too_many' }, 429);
         const sp = new URL(req.url).searchParams;
-        try { return action === 'route' ? await doRoute(sp.get('school'), parseFloat(sp.get('lat')), parseFloat(sp.get('lng'))) : await warmRoutes(sp.get('school')); }
+        try { return action === 'route' ? await doRoute(sp.get('school'), parseFloat(sp.get('lat')), parseFloat(sp.get('lng')), sp.get('from') || null) : await warmRoutes(sp.get('school')); }
         catch (e) { console.log('route_find_fail', String(e.message || e)); return json({ ok: false, error: String(e.message || e) }, 200); }
       }
       if (action === 'tagotest') { // TAGO까지 걸리는 시간 재기 (도시코드 목록 1회 호출, 키는 보여주지 않음)
@@ -434,7 +466,7 @@ export default async (req, context) => {
         if (sch && SCHOOL_LL[sch]) { // 노선정보 점검: 도착 버스의 노선ID로 노선정보를 한 번 직접 조회
           const out = { school: sch };
           try {
-            const st = (await nearStops(sch))[0]; out.stop = st && st.name;
+            const st = (await schoolStops(sch))[0]; out.stop = st && st.name;
             const arr = st ? await arrivals(sch, st) : []; out.arrivals = arr.length;
             const rid = (arr.find(a => a.rid) || {}).rid; out.rid = rid || null;
             if (rid) {
