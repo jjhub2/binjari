@@ -2,8 +2,8 @@
 // - Gemini API 키와 Supabase 키는 Netlify 환경변수에만 둔다 (화면 코드에 노출 안 됨)
 // - 의견 원문은 저장하지 않는다. AI가 정리한 업종·구역·시간대·이유만 저장한다.
 
-const SCHOOLS = ['dgu', 'uiduk', 'sgj', 'handong', 'postech', 'sunlin'];
-const SCHOOL_NAME = { dgu: '동국대 WISE', uiduk: '위덕대', sgj: '신경주대', handong: '한동대', postech: 'POSTECH', sunlin: '선린대' };
+const SCHOOLS = ['dgu', 'uiduk', 'sgj', 'handong', 'postech', 'sunlin', 'pohang'];
+const SCHOOL_NAME = { dgu: '동국대 WISE', uiduk: '위덕대', sgj: '신경주대', handong: '한동대', postech: 'POSTECH', sunlin: '선린대', pohang: '포항대' };
 const CATS = { pharmacy: '약국', clinic: '의원', study: '스터디카페', conv: '편의점', daily: '생활용품·마트', cafe: '카페', food: '식당', laundry: '빨래방·세탁', fun: 'PC방·노래방', gym: '헬스·요가' };
 const KINDS = ['후기', '필요해요', '불편해요'];
 const ZONES = ['정문 앞', '기숙사 주변', '원룸촌', '상관없음'];
@@ -116,8 +116,8 @@ const publicStats = s => ({ ok: true, counts: s.counts, total: s.total, recent: 
 
 // ---------- 버스 도착정보 (국토교통부 TAGO) ----------
 // 정류장 위치는 하루, 도착 정보는 45초 동안 저장해 두고 다시 쓴다 (개발계정 하루 10,000회 제한)
-const SCHOOL_LL = { dgu: [35.864793, 129.191038], uiduk: [36.016108, 129.282592], sgj: [35.829264, 129.16324], handong: [36.102299, 129.389258], postech: [36.010589, 129.321302], sunlin: [36.090782, 129.33315] }; // 상가정보 분석 기준점 (화면과 같음)
-const CITY = { dgu: '37020', uiduk: '37020', sgj: '37020', handong: '37010', postech: '37010', sunlin: '37010' }; // 경주 37020, 포항 37010
+const SCHOOL_LL = { dgu: [35.864793, 129.191038], uiduk: [36.016108, 129.282592], sgj: [35.829264, 129.16324], handong: [36.102299, 129.389258], postech: [36.010589, 129.321302], sunlin: [36.090782, 129.33315], pohang: [36.086417, 129.4107] }; // 상가정보 분석 기준점 (화면과 같음)
+const CITY = { dgu: '37020', uiduk: '37020', sgj: '37020', handong: '37010', postech: '37010', sunlin: '37010', pohang: '37010' }; // 경주 37020, 포항 37010
 const TAGO = 'https://apis.data.go.kr/1613000';
 const TAGO_MS = 8500; // Netlify 무료 함수는 한 번에 약 10초까지만 돈다
 const stopCache = new Map(), arrCache = new Map();
@@ -182,8 +182,8 @@ async function nearStops(school) {
   stopCache.set(school, { t: Date.now(), v });
   return v;
 }
-// 학교마다 팀이 확인한 정류장 번호 (지도 표시·길 안내 출발점). 없는 학교는 좌표 근처 검색 결과를 쓴다
-const PIN_STOPS = { dgu: ['01104', '01105', '01469', '01200', '01470', '01472'] }; // 동국대학교 2, 석장동 2, 석장동입구, 화랑마을
+// 학교마다 팀이 확인한 정류장 번호 (지도 표시·길 안내 출발점). 조회에 실패한 학교는 좌표 근처 검색 결과를 쓴다
+const PIN_STOPS = { dgu: ['01104', '01105', '01469', '01200', '01470', '01472'], uiduk: ['05355', '05264', '328006', '328008', '05356', '328025'], sgj: ['01016', '01017', '01266', '01262'], handong: ['301140', '399177', '399178'], postech: ['299003', '299016', '299017', '299002', '299183', '286050'], sunlin: ['301238', '301226', '301817', '301818'], pohang: ['301147', '316044', '316111', '316112', '399223', '399224'] };
 const pinCache = new Map();
 async function schoolStops(school) {
   const nos = PIN_STOPS[school];
