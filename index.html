@@ -73,7 +73,7 @@ input:focus,textarea:focus,select:focus,button:focus-visible{outline:2px solid v
 .map .lf{position:absolute;inset:0}.map .leaflet-container{font:inherit;background:#F2F4F1}
 .map .leaflet-control-attribution{font-size:10px}
 .pin{width:16px;height:16px;border-radius:50%;background:#fff;border:4px solid #B3205A;box-shadow:0 1px 4px rgba(0,0,0,.35)}
-.pinl{position:absolute;left:50%;top:18px;transform:translateX(-50%);white-space:nowrap;font-size:12px;font-weight:700;background:rgba(255,255,255,.9);padding:1px 6px;border-radius:6px}
+.pinl{pointer-events:none;position:absolute;left:50%;top:18px;transform:translateX(-50%);white-space:nowrap;font-size:12px;font-weight:700;background:rgba(255,255,255,.9);padding:1px 6px;border-radius:6px}
 .rl{font-size:11px;color:#5F6E77;background:rgba(255,255,255,.85);padding:0 4px;border-radius:4px;white-space:nowrap}
 .bstop{width:20px;height:20px;border-radius:6px;background:#275C8F;color:#fff;font-size:11px;font-weight:700;display:grid;place-items:center;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.35)}
 .bstop.on{background:#B3205A}
@@ -334,7 +334,7 @@ function routeLine(i,noLast){if(!i)return'';const d=new Date().getDay(),g=d===0?
   if(i.from&&i.to)p.push(i.from===i.to?esc(i.from)+' 기점 순환':esc(i.from)+' → '+esc(i.to));if(g)p.push((d===0?'일요일':d===6?'토요일':'평일')+' 배차 약 '+esc(g)+'분');
   if(i.first&&i.last&&!noLast)p.push('첫차 '+esc(i.first)+' · 막차 '+esc(i.last));
   return p.length?`<span class="s" style="grid-column:1/-1;margin:-2px 0 4px">${p.join(' · ')}</span>`:''}
-let BUS_T=null;const BUSV={},WARM={};
+let BUS_T=null;const BUSV={},WARM={};let FROM=null;
 async function loadBus(sid){
   clearTimeout(BUS_T);const box=$('busbox');if(!box)return;
   let v=null;try{const r=await fetch('/api?action=bus&school='+encodeURIComponent(sid),{signal:AbortSignal.timeout(20000),cache:'no-store'});v=await r.json()}catch(e){}
@@ -342,9 +342,9 @@ async function loadBus(sid){
   const b=$('busbox');if(!b||S.sid!==sid)return;
   const head='<b>학교 근처 정류장 · 곧 오는 버스</b>';
   if(!v||!v.ok){b.innerHTML=head+'<span class="s" style="color:var(--ink)">지금은 버스 도착 정보를 불러올 수 없어요.</span>';return}
-  if(!v.stops.length){b.innerHTML=head+'<span class="s" style="color:var(--ink)">학교 주변에서 정류장을 찾지 못했어요.</span>';return}
+  if(!v.stops.filter(st=>st.arrivals).length){b.innerHTML=head+'<span class="s" style="color:var(--ink)">학교 주변에서 정류장을 찾지 못했어요.</span>';return}
   const t=new Date(v.at);
-  b.innerHTML=head+v.stops.map(st=>`<div style="display:flex;justify-content:space-between;gap:8px;margin-top:4px"><span style="font-weight:700">${esc(st.name)}</span><span class="s">기준점에서 ${kmTxt(st.dist/1000)}</span></div>`+
+  b.innerHTML=head+v.stops.filter(st=>st.arrivals).map(st=>`<div style="display:flex;justify-content:space-between;gap:8px;margin-top:4px"><span style="font-weight:700">${esc(st.name)}</span><span class="s">기준점에서 ${kmTxt(st.dist/1000)}</span></div>`+
     (st.error?'<span class="s">이 정류장 정보를 불러오지 못했어요.</span>':st.arrivals.length?`<div class="bus">${st.arrivals.map(a=>`<span class="rn">${esc(a.route)}</span><span class="s">${a.left!=null?esc(a.left)+'정류장 전':''}</span><span class="mn">${a.min<=1?'곧 도착':esc(a.min)+'분 후'}</span>${routeLine(a.info)}`).join('')}</div>`
       :`<span class="s">지금 도착 예정인 버스가 없어요.</span>${(st.routes||[]).length?`<div class="bus">${st.routes.map(r=>`<span class="rn">${esc(r.route)}</span><span class="s">${r.info&&r.info.to?esc(r.info.to)+' 방면':''}</span><span class="mn">${r.info&&r.info.last?'막차 '+esc(r.info.last):''}</span>${routeLine(r.info,true)}`).join('')}</div><span class="s">이 정류장을 지나는 노선이에요. 막차 시각은 기점 출발 기준이에요.</span>`:''}`)).join('')+
     `<span class="s">국토교통부 TAGO 실시간 도착 예정 정보 · ${t.getHours()}:${String(t.getMinutes()).padStart(2,'0')} 기준. 정류장에 오는 시각이고, 목적지까지 걸리는 시간은 아니에요. 첫차·막차·배차는 노선정보 기준이라 정류장 통과 시각과 다를 수 있어요.</span>`;
@@ -441,14 +441,18 @@ function realMap(s,fail){
     L.marker(toLL(r*.71,r*.71),{interactive:false,icon:L.divIcon({className:'',html:`<span class="rl">${r>=1000?r/1000+'km':r+'m'}</span>`,iconSize:null})}).addTo(map);
   });
   const oth=L.layerGroup().addTo(map),sel=L.layerGroup().addTo(map);
-  L.marker([la,lo],{zIndexOffset:1000,keyboard:false,icon:L.divIcon({className:'',html:`<div class="pin"></div><span class="pinl">${esc(s.short)}</span>`,iconSize:[16,16],iconAnchor:[8,8]})}).addTo(map);
+  L.marker([la,lo],{zIndexOffset:1000,keyboard:false,interactive:false,icon:L.divIcon({className:'',html:`<div class="pin"></div><span class="pinl">${esc(s.short)}</span>`,iconSize:[16,16],iconAnchor:[8,8]})}).addTo(map);
   let msg=null;
   /* 버스: 학교 근처 정류장과 클릭한 곳까지의 직행 노선 */
   const busL=L.layerGroup().addTo(map),rtL=L.layerGroup().addTo(map);
   const stopIcon=on=>L.divIcon({className:'',html:`<div class="bstop${on?' on':''}">B</div>`,iconSize:[20,20],iconAnchor:[10,10]});
+  const hm=t=>{const d=new Date(t);return d.getHours()+':'+String(d.getMinutes()).padStart(2,'0')};
+  const arrHtml=(name,no,arr,at)=>`<b>${esc(name)} 정류장</b>${no?' <span style="color:#5F6E77;font-size:11px">'+esc(no)+'</span>':''}<br>${arr.length?arr.map(a=>`${esc(a.route)}번 ${a.min<=1?'곧 도착':esc(a.min)+'분 후'}`).join('<br>'):'지금 도착 예정 버스 없음'}<br><span style="color:#5F6E77;font-size:11px">TAGO 실시간 · ${hm(at)} 기준</span>`;
   const drawStops=v=>{busL.clearLayers();if(!v||!v.ok)return;v.stops.forEach(st=>{if(!Number.isFinite(st.lat))return;
-    const arr=st.arrivals.length?st.arrivals.map(a=>`${esc(a.route)}번 ${a.min<=1?'곧 도착':esc(a.min)+'분 후'}`).join('<br>'):'지금 도착 예정 버스 없음';
-    L.marker([st.lat,st.lng],{icon:stopIcon(false),zIndexOffset:500}).bindPopup(`<b>${esc(st.name)} 정류장</b><br>${arr}<br><span style="color:#5F6E77;font-size:11px">TAGO 실시간 · ${new Date(v.at).getHours()}:${String(new Date(v.at).getMinutes()).padStart(2,'0')} 기준</span>`).addTo(busL)})};
+    const mk=L.marker([st.lat,st.lng],{icon:stopIcon(false),zIndexOffset:500}).addTo(busL);
+    if(st.arrivals)mk.bindPopup(arrHtml(st.name,st.no,st.arrivals,v.at));
+    else{mk.bindPopup(`<b>${esc(st.name)} 정류장</b><br><span class="spin"></span>도착 정보를 불러오는 중`);
+      mk.on('popupopen',()=>{fetch(`/api?action=stoparr&school=${s.id}&id=${encodeURIComponent(st.id)}`,{signal:AbortSignal.timeout(15000),cache:'no-store'}).then(r=>r.json()).then(x=>{mk.setPopupContent(x&&x.ok?arrHtml(st.name,st.no,x.arrivals,x.at):`<b>${esc(st.name)} 정류장</b><br>도착 정보를 불러오지 못했어요`)}).catch(()=>mk.setPopupContent(`<b>${esc(st.name)} 정류장</b><br>도착 정보를 불러오지 못했어요`))})}})};
   if(BUSV[s.id])drawStops(BUSV[s.id]);
   fetch('/api?action=bus&school='+s.id,{signal:AbortSignal.timeout(20000),cache:'no-store'}).then(r=>r.json()).then(v=>{if(v&&v.ok){BUSV[s.id]=v;if(MAP===map)drawStops(v)}}).catch(()=>{});
   if(!WARM[s.id]){WARM[s.id]=1;fetch('/api?action=routewarm&school='+s.id,{signal:AbortSignal.timeout(20000)}).catch(()=>{})}
@@ -459,18 +463,22 @@ function realMap(s,fail){
     L.marker([o.board.lat,o.board.lng],{icon:stopIcon(true),zIndexOffset:900}).bindTooltip(esc(o.board.name)+' 승차',{permanent:true,direction:'top',offset:[0,-10]}).addTo(rtL);
     L.marker([o.alight.lat,o.alight.lng],{icon:stopIcon(true),zIndexOffset:900}).bindTooltip(esc(o.alight.name)+' 하차',{permanent:true,direction:'top',offset:[0,-10]}).addTo(rtL);
     map.fitBounds(L.latLngBounds([[la,lo],tgt,...o.path]),{padding:[30,30]})};
+  /* 출발 정류장 선택: '자동'이면 학교 근처 정류장 전체에서 가장 나은 곳을 고름 */
+  const fromChips=()=>{const st=(BUSV[s.id]&&BUSV[s.id].stops||[]).filter(x=>x.id&&Number.isFinite(x.lat));if(!st.length)return '';
+    return `<div class="lbl" style="margin-top:2px">출발 정류장</div><div class="chips" id="fromc"><button class="chip ${FROM?'':'on'}" data-f="">자동</button>${st.map(x=>`<button class="chip ${FROM===x.id?'on':''}" data-f="${esc(x.id)}">${esc(x.name)}${x.no?' '+esc(x.no):''}</button>`).join('')}</div>`};
   const routeUI=async(lat,lng,nm)=>{const rb=$('rbox');if(!rb)return;rtL.clearLayers();map.closePopup();
-    rb.innerHTML=`<div class="box"><b>${esc(nm)}까지 버스</b><span class="s"><span class="spin"></span>학교 앞 정류장을 지나는 노선을 확인하는 중</span></div>`;
-    let v=null;try{const r=await fetch(`/api?action=route&school=${s.id}&lat=${lat}&lng=${lng}`,{signal:AbortSignal.timeout(20000),cache:'no-store'});v=await r.json()}catch(e){}
+    rb.innerHTML=`<div class="box"><b>${esc(nm)}까지 버스</b>${fromChips()}<span class="s"><span class="spin"></span>${FROM?'고른 정류장을':'학교 근처 정류장을'} 지나는 노선을 확인하는 중</span></div>`;
+    let v=null;try{const r=await fetch(`/api?action=route&school=${s.id}&lat=${lat}&lng=${lng}${FROM?'&from='+encodeURIComponent(FROM):''}`,{signal:AbortSignal.timeout(20000),cache:'no-store'});v=await r.json()}catch(e){}
     if(MAP!==map||!$('rbox'))return;
     const foot='<span class="s">환승 없이 한 번에 가는 노선만 찾아요. 정류장 순서로 찾은 결과라 걸리는 시간은 계산하지 않아요. 파란 선은 정류장을 이은 선이라 실제 도로와 다를 수 있어요.</span>';
     let body;
     if(!v||!v.ok)body='<span class="s" style="color:var(--ink)">지금은 버스 경로를 불러올 수 없어요. 잠시 뒤 다시 눌러 주세요.</span>';
     else if(v.walkOnly)body=`<span class="s" style="color:var(--ink)">학교에서 직선 ${kmTxt(v.direct/1000)}라 걸어가는 게 빨라요.</span>`;
-    else if(!v.options.length)body=`<span class="s" style="color:var(--ink)">${v.note==='no_dest_stop'?'목적지 600m 안에 정류장이 없어요.':'학교 앞 정류장에서 환승 없이 한 번에 가는 버스를 찾지 못했어요.'}</span>`+foot;
+    else if(!v.options.length)body=`<span class="s" style="color:var(--ink)">${v.note==='no_dest_stop'?'목적지 600m 안에 정류장이 없어요.':FROM?'이 정류장에서 환승 없이 한 번에 가는 버스를 찾지 못했어요. 다른 출발 정류장을 골라 보세요.':'학교 근처 정류장에서 환승 없이 한 번에 가는 버스를 찾지 못했어요.'}</span>`+foot;
     else{const dn=new Date().getDay(),gk=dn===0?'sun':dn===6?'sat':'wd';
       body=v.options.map((o,i)=>`<button class="ropt${i?'':' on'}" data-i="${i}"><span class="rn">${esc(o.route)}</span><span><b>${esc(o.board.name)}</b> 승차 → ${o.stops}정류장 → <b>${esc(o.alight.name)}</b> 하차</span><span class="s">${o.min!=null?(o.min<=1?'곧 도착':o.min+'분 후 도착'):'지금 도착 예정 정보 없음'}${o.gap&&o.gap[gk]?' · 배차 약 '+o.gap[gk]+'분':''} · 내려서 ${kmTxt(o.walk/1000)} 걸음</span></button>`).join('')+foot}
-    $('rbox').innerHTML=`<div class="box"><b>${esc(nm)}까지 버스</b>${body}</div>`;
+    $('rbox').innerHTML=`<div class="box"><b>${esc(nm)}까지 버스</b>${v&&v.walkOnly?'':fromChips()}${body}</div>`;
+    $('rbox').querySelectorAll('#fromc .chip').forEach(c=>c.onclick=()=>{FROM=c.dataset.f||null;routeUI(lat,lng,nm)});
     if(v&&v.ok&&v.options.length){drawOpt(v.options[0],[lat,lng]);$('rbox').querySelectorAll('.ropt').forEach(b=>b.onclick=()=>{$('rbox').querySelectorAll('.ropt').forEach(x=>x.classList.toggle('on',x===b));drawOpt(v.options[+b.dataset.i],[lat,lng])})}
   };
   map.on('popupopen',e=>{const b=e.popup.getElement().querySelector('.rtb');if(b)b.onclick=()=>routeUI(+b.dataset.lat,+b.dataset.lng,b.dataset.nm)});
