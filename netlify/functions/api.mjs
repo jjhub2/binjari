@@ -355,6 +355,14 @@ async function warmRoutes(school) {
 }
 
 const summaryCache = new Map(); // school -> {n, data}
+// AI 요약 말투 다듬기: 프롬프트로 막아도 강한 표현이 섞이면 덜 거창한 말로 바꾼다
+function calm(t) {
+  return String(t || '')
+    .replace(/(이|가)?\s*시급(하다|해요|합니다|함|한)/g, (m, j, e) => (j || '') + ' 필요' + ({ '하다': '하다', '해요': '해요', '합니다': '합니다', '함': '함', '한': '한' })[e])
+    .replace(/(이|가)?\s*절실(하다|해요|합니다|함|한)/g, (m, j, e) => (j || '') + ' 필요' + ({ '하다': '하다', '해요': '해요', '합니다': '합니다', '함': '함', '한': '한' })[e])
+    .replace(/시급히|절실히|반드시\s*|매우\s*|심각한\s*|심각하게\s*/g, '')
+    .replace(/시급|절실/g, '필요').replace(/\s{2,}/g, ' ').trim();
+}
 
 // ---------- 작업별 처리 ----------
 async function doSearch(b) {
@@ -392,7 +400,7 @@ reason에는 개인정보와 가게 이름을 넣지 말고 학생이 말한 불
   return json({
     ok: v.ok !== false, why: clip(v.why, 30),
     cat, catLabel: clip(v.catLabel || (cat ? CATS[cat] : '기타'), 10),
-    time: clip(v.time || '언제든', 10), reason: clip(v.reason, 30), src: 'ai'
+    time: clip(v.time || '언제든', 10), reason: clip(calm(v.reason), 30), src: 'ai'
   });
 }
 
@@ -424,10 +432,11 @@ async function doSummary(b) {
 목록에 있는 내용만 근거로, 많이 나온 순서대로 요약한다. 목록에 없는 숫자·매출·수요 예측은 쓰지 않는다.
 JSON 하나로만 답한다: {"top":[{"cat":"업종 이름","n":건수,"why":"자주 나온 이유 20자 이내","when":"많이 언급된 시간대 8자 이내 또는 빈 문자열"}],"line":"전체를 한 문장으로 40자 이내"}
 top은 최대 3개, n은 목록에서 실제로 센 건수.
+말투: 담담하게 쓴다. "시급하다", "절실하다", "심각하다", "반드시", "꼭", "매우", "가장 큰 문제" 같은 강한 표현은 쓰지 않는다. "~가 필요하다는 의견이 많아요", "~를 바라는 의견이 있어요"처럼 쓴다.
 목록:
 ${lines}`);
-  const top = (Array.isArray(v.top) ? v.top : []).slice(0, 3).map(t => ({ cat: clip(t.cat, 10), n: Math.max(0, Math.min(rows.length, parseInt(t.n) || 0)), why: clip(t.why, 30), when: clip(t.when, 10) }));
-  const data = { ok: true, n: rows.length, top, line: clip(v.line, 60), src: 'ai' };
+  const top = (Array.isArray(v.top) ? v.top : []).slice(0, 3).map(t => ({ cat: clip(t.cat, 10), n: Math.max(0, Math.min(rows.length, parseInt(t.n) || 0)), why: clip(calm(t.why), 30), when: clip(t.when, 10) }));
+  const data = { ok: true, n: rows.length, top, line: clip(calm(v.line), 60), src: 'ai' };
   summaryCache.set(school, { n: rows.length, data });
   return json(data);
 }
