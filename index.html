@@ -325,7 +325,7 @@ function topOps(n){const s=sc();if(LIVE===null)return '<span class="s"><span cla
 /* 버스 도착정보 (국토교통부 TAGO, 서버 함수가 대신 불러옴). 결과 화면이 열려 있는 동안 60초마다 갱신 */
 /* 노선정보: 기점→종점, 오늘 요일의 배차간격, 첫차·막차 (기점 출발 기준) */
 function routeLine(i,noLast){if(!i)return'';const d=new Date().getDay(),g=d===0?i.gap.sun:d===6?i.gap.sat:i.gap.wd;const p=[];
-  if(i.from&&i.to)p.push(esc(i.from)+' → '+esc(i.to));if(g)p.push((d===0?'일요일':d===6?'토요일':'평일')+' 배차 약 '+esc(g)+'분');
+  if(i.from&&i.to)p.push(i.from===i.to?esc(i.from)+' 기점 순환':esc(i.from)+' → '+esc(i.to));if(g)p.push((d===0?'일요일':d===6?'토요일':'평일')+' 배차 약 '+esc(g)+'분');
   if(i.first&&i.last&&!noLast)p.push('첫차 '+esc(i.first)+' · 막차 '+esc(i.last));
   return p.length?`<span class="s" style="grid-column:1/-1;margin:-2px 0 4px">${p.join(' · ')}</span>`:''}
 let BUS_T=null;
